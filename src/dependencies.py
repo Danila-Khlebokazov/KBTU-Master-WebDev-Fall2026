@@ -39,6 +39,19 @@ async def get_current_user(
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
+
+async def get_optional_user(
+    session: DBSession,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+) -> User | None:
+    """Guests get None; a present but invalid/expired token is still a 401."""
+    if credentials is None:
+        return None
+    return await get_current_user(session, credentials)
+
+
+OptionalUser = Annotated[User | None, Depends(get_optional_user)]
+
 AUTH_RESPONSES = {401: {"description": "Missing, invalid or expired token"}}
 FORBIDDEN = {403: {"description": "Not allowed to modify this resource"}}
 

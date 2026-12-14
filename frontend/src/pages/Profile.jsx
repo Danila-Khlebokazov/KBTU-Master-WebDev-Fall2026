@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, tokens } from "../api";
 import { useAuth } from "../AuthContext";
 import { Alert } from "../components/common";
 import { useAction } from "../hooks";
+import { authService, meService } from "../services";
 
 const emptyToNull = (obj) =>
   Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, v.trim() === "" ? null : v.trim()]));
@@ -48,7 +48,7 @@ function AccountForm({ user, setUser }) {
       setError("Nothing changed");
       return;
     }
-    const me = await run(() => api("/me", { method: "PATCH", body: changes }));
+    const me = await run(() => meService.update(changes));
     if (me) {
       setUser(me);
       setSuccess("Account updated");
@@ -57,7 +57,7 @@ function AccountForm({ user, setUser }) {
 
   return (
     <section className="card">
-      <h3>Update username</h3>
+      <h3>Edit account</h3>
       <Alert>{error}</Alert>
       <Alert type="success">{success}</Alert>
       <form className="form" onSubmit={onSubmit}>
@@ -101,15 +101,8 @@ function PasswordForm() {
       setError("New passwords do not match");
       return;
     }
-    const pair = await run(() =>
-      api("/me/password", {
-        method: "PUT",
-        body: { current_password: form.current_password, new_password: form.new_password },
-      }),
-    );
+    const pair = await run(() => meService.changePassword(form.current_password, form.new_password));
     if (pair) {
-      // Old tokens are revoked by the server; keep this session alive with the new pair
-      tokens.set(pair);
       setForm(empty);
       setSuccess("Password changed. Other sessions were logged out.");
     }
@@ -173,9 +166,7 @@ function ProfileDetails({ user, setUser }) {
   const save = async (e) => {
     e.preventDefault();
     setSuccess(null);
-    const saved = await run(() =>
-      api("/me/profile", { method: profile ? "PUT" : "POST", body: emptyToNull(form) }),
-    );
+    const saved = await run(() => meService.saveProfile(emptyToNull(form), Boolean(profile)));
     if (saved) {
       setUser({ ...user, profile: saved });
       setSuccess(profile ? "Profile updated" : "Profile created");
@@ -185,7 +176,7 @@ function ProfileDetails({ user, setUser }) {
   const remove = async () => {
     if (!window.confirm("Delete your profile details?")) return;
     setSuccess(null);
-    if (await run(() => api("/me/profile", { method: "DELETE" }))) {
+    if (await run(() => meService.deleteProfile())) {
       setUser({ ...user, profile: null });
       setSuccess("Profile deleted");
     }
@@ -229,11 +220,12 @@ function ProfileDetails({ user, setUser }) {
   );
 }
 
-function DangerZone({ logout }) {
+function DangerZone() {
   const { pending, error, run } = useAction();
   const remove = async () => {
     if (!window.confirm("Delete your account? Your projects and their tasks will be deleted too.")) return;
-    if (await run(() => api("/me", { method: "DELETE" }))) logout();
+    // The account (and its tokens) no longer exists, so only forget the tokens locally
+    if (await run(() => meService.remove())) authService.forget();
   };
   return (
     <section className="card danger">
@@ -247,7 +239,7 @@ function DangerZone({ logout }) {
 }
 
 export default function Profile() {
-  const { user, setUser, logout } = useAuth();
+  const { user, setUser } = useAuth();
   return (
     <>
       <h1>Profile</h1>
@@ -256,7 +248,7 @@ export default function Profile() {
         <AccountForm user={user} setUser={setUser} />
         <PasswordForm />
         <ProfileDetails user={user} setUser={setUser} />
-        <DangerZone logout={logout} />
+        <DangerZone />
       </div>
     </>
   );

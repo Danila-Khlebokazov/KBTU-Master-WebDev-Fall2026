@@ -47,8 +47,7 @@ export default function Login() {
         </button>
       </form>
       <p className="small muted">
-        No account? <Link to="/signup">Sign up</Link>. Demo user: <code>alina.kim</code> /{" "}
-        <code>password123</code>
+        No account? <Link to="/signup">Sign up</Link>.
       </p>
     </div>
   );

@@ -1,5 +1,6 @@
-// Thin fetch wrapper: attaches the JWT, refreshes it once on 401,
-// and turns FastAPI error payloads into readable messages.
+// Low-level HTTP client used by all API services (never imported by UI components).
+// Attaches the JWT, refreshes it once on 401, turns FastAPI error payloads into
+// readable messages and exposes the X-Total-Count header of list endpoints.
 
 const API_URL = import.meta.env.VITE_API_URL ?? "/api";
 const ACCESS_KEY = "accessToken";
@@ -79,8 +80,20 @@ async function refreshTokens() {
   return refreshPromise;
 }
 
+// ---- query strings -----------------------------------------------------------
+// Skips empty values so URLs stay clean: {q: "", status: "todo"} -> "?status=todo"
+export function toQuery(params = {}) {
+  const search = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") search.set(key, String(value));
+  });
+  const str = search.toString();
+  return str ? `?${str}` : "";
+}
+
 // ---- main request function -------------------------------------------------
-export async function api(path, { method = "GET", body, auth = true, retry = true } = {}) {
+// `quiet401`: on a failed refresh just throw (caller handles it) instead of ending the session as "expired"
+export async function api(path, { method = "GET", body, auth = true, retry = true, withTotal = false, quiet401 = false } = {}) {
   const headers = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (auth && tokens.access) headers.Authorization = `Bearer ${tokens.access}`;
@@ -98,8 +111,9 @@ export async function api(path, { method = "GET", body, auth = true, retry = tru
 
   if (res.status === 401 && auth && tokens.access) {
     if (retry && (await refreshTokens())) {
-      return api(path, { method, body, auth, retry: false });
+      return api(path, { method, body, auth, retry: false, withTotal, quiet401 });
     }
+    if (quiet401) throw new ApiError("Not authenticated", 401);
     tokens.clear("expired");
     throw new ApiError("Your session has expired. Please log in again.", 401);
   }
@@ -118,6 +132,10 @@ export async function api(path, { method = "GET", body, auth = true, retry = tru
 
   if (!res.ok) {
     throw new ApiError(formatError(data, res.status), res.status, data);
+  }
+  if (withTotal) {
+    const total = Number(res.headers.get("X-Total-Count"));
+    return { items: data, total: Number.isNaN(total) ? data.length : total };
   }
   return data;
 }

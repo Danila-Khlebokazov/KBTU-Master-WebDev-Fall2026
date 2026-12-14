@@ -4,49 +4,67 @@ from fastapi import APIRouter, Query, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db import DBSession, Project, Task, User, ensure_exists, get_or_404
-from dependencies import AUTH_RESPONSES, FORBIDDEN, CurrentUser, forbid
+from db import DBSession, Project, Task, User, ensure_exists
+from dependencies import AUTH_RESPONSES, FORBIDDEN, CurrentUser, OptionalUser, forbid
+from listing import PROJECT_COLUMNS, list_tasks_page, paginate, search, where_all
+from permissions import get_visible_project, project_visible
 from routers.tags import resolve_tags
 from schemas import (
     ID,
-    Limit,
-    Offset,
     ProjectCreate,
     ProjectDetail,
     ProjectOut,
+    ProjectQuery,
     ProjectUpdate,
     TaskCreate,
     TaskOut,
-    TaskStatus,
+    TaskQuery,
 )
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
-NOT_FOUND = {404: {"description": "Project not found"}}
+NOT_FOUND = {404: {"description": "Project not found (or private)"}}
 WRITE_ERRORS = {**AUTH_RESPONSES, **FORBIDDEN, **NOT_FOUND}
+LIST_DESCRIPTION = "Total number of matches is returned in the `X-Total-Count` header."
 
 
 async def get_owned_project(
     session: AsyncSession, project_id: int, user: User
 ) -> Project:
-    project = await get_or_404(session, Project, project_id, "Project")
+    project = await get_visible_project(session, project_id, user)
     if project.owner_id != user.id:
         raise forbid("Only the project owner can do this")
     return project
 
 
-@router.get("", response_model=list[ProjectOut])
+def project_conditions(params: ProjectQuery):
+    return [
+        search(params.q, Project.name, Project.description),
+        Project.owner_id == params.owner_id if params.owner_id else None,
+        Project.is_public.is_(params.is_public)
+        if params.is_public is not None
+        else None,
+    ]
+
+
+async def list_projects_page(
+    session: AsyncSession, response: Response, params: ProjectQuery, *conditions
+):
+    query = where_all(select(Project), *conditions, *project_conditions(params))
+    return await paginate(
+        session, query, response, params, params.sort, PROJECT_COLUMNS, Project.id
+    )
+
+
+@router.get("", response_model=list[ProjectOut], description=LIST_DESCRIPTION)
 async def list_projects(
     session: DBSession,
-    owner_id: Annotated[int | None, Query(gt=0)] = None,
-    limit: Limit = 50,
-    offset: Offset = 0,
+    response: Response,
+    user: OptionalUser,
+    params: Annotated[ProjectQuery, Query()],
 ):
-    query = select(Project).order_by(Project.id).limit(limit).offset(offset)
-    if owner_id is not None:
-        query = query.where(Project.owner_id == owner_id)
-    result = await session.scalars(query)
-    return result.all()
+    """Guests see public projects; logged-in users also see their private ones."""
+    return await list_projects_page(session, response, params, project_visible(user))
 
 
 @router.post(
@@ -65,8 +83,8 @@ async def create_project(payload: ProjectCreate, user: CurrentUser, session: DBS
 
 
 @router.get("/{project_id}", response_model=ProjectDetail, responses=NOT_FOUND)
-async def get_project(project_id: ID, session: DBSession):
-    project = await get_or_404(session, Project, project_id, "Project")
+async def get_project(project_id: ID, session: DBSession, user: OptionalUser):
+    project = await get_visible_project(session, project_id, user)
     owner = await session.get(User, project.owner_id)
     task_count = await session.scalar(
         select(func.count()).select_from(Task).where(Task.project_id == project_id)
@@ -117,18 +135,23 @@ async def delete_project(project_id: ID, user: CurrentUser, session: DBSession):
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get("/{project_id}/tasks", response_model=list[TaskOut], responses=NOT_FOUND)
+@router.get(
+    "/{project_id}/tasks",
+    response_model=list[TaskOut],
+    responses=NOT_FOUND,
+    description=LIST_DESCRIPTION,
+)
 async def list_project_tasks(
     project_id: ID,
     session: DBSession,
-    task_status: Annotated[TaskStatus | None, Query(alias="status")] = None,
+    response: Response,
+    user: OptionalUser,
+    params: Annotated[TaskQuery, Query()],
 ):
-    await get_or_404(session, Project, project_id, "Project")
-    query = select(Task).where(Task.project_id == project_id).order_by(Task.id)
-    if task_status is not None:
-        query = query.where(Task.status == task_status)
-    result = await session.scalars(query)
-    return result.all()
+    await get_visible_project(session, project_id, user)
+    return await list_tasks_page(
+        session, response, params, Task.project_id == project_id
+    )
 
 
 @router.post(

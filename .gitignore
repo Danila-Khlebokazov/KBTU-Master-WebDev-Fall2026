@@ -218,3 +218,7 @@ __marimo__/
 .streamlit/secrets.toml
 
 .idea/
+.DS_Store
+# local env backups (may contain secrets)
+.env.*
+!.env.example

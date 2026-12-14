@@ -1,9 +1,9 @@
 import jwt
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 from sqlalchemy import select
 
 from db import DBSession, User, commit_or_409
-from dependencies import unauthorized
+from dependencies import AUTH_RESPONSES, CurrentUser, unauthorized
 from schemas import (
     LoginRequest,
     RefreshRequest,
@@ -75,3 +75,13 @@ async def refresh(payload: RefreshRequest, session: DBSession):
     if user is None or user.token_version != token_version:
         raise unauthorized("Invalid refresh token")
     return create_token_pair(user.id, user.token_version)
+
+
+@router.post(
+    "/logout", status_code=status.HTTP_204_NO_CONTENT, responses=AUTH_RESPONSES
+)
+async def logout(user: CurrentUser, session: DBSession):
+    """Revoke all access and refresh tokens of the current user (every device)."""
+    user.token_version += 1
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

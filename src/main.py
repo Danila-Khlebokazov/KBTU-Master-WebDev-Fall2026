@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
 
 from db import DBManager
+from listing import TOTAL_HEADER
 from routers import auth, me, projects, tags, tasks, users
 from settings import get_settings
 
@@ -26,10 +27,19 @@ async def lifespan(app: FastAPI):
 
 simple_app = FastAPI(
     title="Task Tracker API",
+    version="2.0.0",
     description=(
-        "HW4: Users, Profiles, Projects, Tasks and Tags with JWT authentication. "
-        "GET endpoints are public; POST/PUT/PATCH/DELETE require "
-        "`Authorization: Bearer <access_token>` (obtain it via `/auth/login`)."
+        "Team task tracker: users plan **projects**, split them into **tasks** "
+        "(kanban: todo / in progress / done), assign teammates and label tasks "
+        "with **tags**.\n\n"
+        "* Guests can browse **public** projects and their tasks (read-only).\n"
+        "* Logged-in users additionally see private projects they own or are "
+        "assigned in, and can create/edit/delete their own data.\n"
+        "* Writes require a JWT access token in the `Authorization` header "
+        "(`Bearer` scheme, token from `POST /auth/login`).\n"
+        "* List endpoints support filtering, search (`q`), sorting (`sort=field` "
+        "or `sort=-field`) and pagination (`limit`, `offset`); the total number "
+        "of matches is returned in the `X-Total-Count` response header."
     ),
     lifespan=lifespan,
 )
@@ -39,6 +49,7 @@ simple_app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["Authorization", "Content-Type"],
+    expose_headers=[TOTAL_HEADER],
 )
 simple_app.include_router(auth.router)
 simple_app.include_router(me.router)

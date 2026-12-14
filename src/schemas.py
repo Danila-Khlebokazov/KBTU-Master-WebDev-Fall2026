@@ -1,8 +1,8 @@
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Annotated, ClassVar
+from typing import Annotated, ClassVar, Literal
 
-from fastapi import Path, Query
+from fastapi import Path
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -13,8 +13,6 @@ from pydantic import (
 )
 
 ID = Annotated[int, Path(gt=0)]
-Limit = Annotated[int, Query(ge=1, le=100)]
-Offset = Annotated[int, Query(ge=0)]
 
 Email = Annotated[
     str,
@@ -203,6 +201,9 @@ class TagOut(OutputModel):
     id: int
     name: str
     color: str
+    created_by_id: int | None = Field(
+        description="Creator; null for built-in tags (read-only)"
+    )
     created_at: datetime
 
 
@@ -210,13 +211,18 @@ class TagOut(OutputModel):
 class ProjectCreate(InputModel):
     name: Name
     description: Description | None = None
+    is_public: bool = Field(
+        default=True,
+        description="Private projects are visible only to the owner and assignees",
+    )
 
 
 class ProjectUpdate(PatchModel):
-    non_nullable = ("name", "owner_id")
+    non_nullable = ("name", "owner_id", "is_public")
 
     name: Name | None = None
     description: Description | None = None
+    is_public: bool | None = None
     owner_id: ForeignId | None = Field(
         default=None, description="Transfer ownership to another user"
     )
@@ -226,6 +232,7 @@ class ProjectOut(OutputModel):
     id: int
     name: str
     description: str | None
+    is_public: bool
     owner_id: int
     created_at: datetime
 
@@ -259,6 +266,12 @@ class TaskUpdate(PatchModel):
     tag_ids: TagIds | None = None
 
 
+class ProjectBrief(OutputModel):
+    id: int
+    name: str
+    is_public: bool
+
+
 class TaskOut(OutputModel):
     id: int
     title: str
@@ -268,6 +281,98 @@ class TaskOut(OutputModel):
     due_date: date | None
     project_id: int
     assignee_id: int | None
+    project: ProjectBrief
+    assignee: UserOut | None
     tags: list[TagOut]
     created_at: datetime
     updated_at: datetime
+
+
+class StatusCounts(BaseModel):
+    todo: int = 0
+    in_progress: int = 0
+    done: int = 0
+
+
+class MyStats(BaseModel):
+    owned_projects: int
+    assigned_tasks: StatusCounts
+    overdue_tasks: int = Field(description="Assigned, not done, due date in the past")
+    due_this_week: int = Field(description="Assigned, not done, due in the next 7 days")
+
+
+# Query parameters (filtering, search, sorting, pagination)
+def sort_values(*fields: str) -> tuple[str, ...]:
+    """'name' = ascending, '-name' = descending."""
+    return tuple(v for f in fields for v in (f, f"-{f}"))
+
+
+SearchText = Annotated[
+    str | None,
+    Field(
+        default=None,
+        max_length=100,
+        description="Case-insensitive substring search",
+    ),
+]
+
+
+class ListQuery(BaseModel):
+    limit: int = Field(default=20, ge=1, le=100, description="Page size")
+    offset: int = Field(default=0, ge=0, description="Items to skip")
+
+
+PROJECT_SORTS = sort_values("id", "name", "created_at")
+TASK_SORTS = sort_values(
+    "id", "title", "status", "priority", "due_date", "created_at", "updated_at"
+)
+USER_SORTS = sort_values("id", "username", "name", "created_at")
+TAG_SORTS = sort_values("id", "name", "created_at")
+
+
+class ProjectQuery(ListQuery):
+    q: SearchText
+    owner_id: ForeignId | None = None
+    is_public: bool | None = Field(default=None, description="Filter by visibility")
+    sort: Literal[PROJECT_SORTS] = "id"  # type: ignore[valid-type]
+
+
+class TaskQuery(ListQuery):
+    q: SearchText
+    status: TaskStatus | None = None
+    priority: Priority | None = None
+    min_priority: Priority | None = None
+    project_id: ForeignId | None = None
+    assignee_id: ForeignId | None = None
+    unassigned: bool | None = Field(
+        default=None, description="true = only unassigned tasks"
+    )
+    tag_id: ForeignId | None = None
+    due_from: date | None = None
+    due_to: date | None = None
+    overdue: bool | None = Field(
+        default=None, description="true = past due date and not done"
+    )
+    sort: Literal[TASK_SORTS] = "id"  # type: ignore[valid-type]
+
+    @model_validator(mode="after")
+    def check_ranges(self):
+        if self.due_from and self.due_to and self.due_from > self.due_to:
+            raise ValueError("due_from must be before or equal to due_to")
+        if self.unassigned and self.assignee_id is not None:
+            raise ValueError("Use either assignee_id or unassigned=true")
+        return self
+
+
+class UserQuery(ListQuery):
+    q: SearchText
+    sort: Literal[USER_SORTS] = "id"  # type: ignore[valid-type]
+
+
+class TagQuery(ListQuery):
+    limit: int = Field(default=100, ge=1, le=100, description="Page size")
+    q: SearchText
+    mine: bool | None = Field(
+        default=None, description="true = only tags created by the current user"
+    )
+    sort: Literal[TAG_SORTS] = "name"  # type: ignore[valid-type]

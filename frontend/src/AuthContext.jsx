@@ -1,26 +1,27 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { api, tokens } from "./api";
+import { authService, meService } from "./services";
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [initializing, setInitializing] = useState(Boolean(tokens.access));
+  const [initializing, setInitializing] = useState(authService.hasSession());
   const [notice, setNotice] = useState(null);
 
-  // Restore the session from stored tokens on first load
+  // Restore the session from stored tokens on first load (keeps the user logged in after reload)
   useEffect(() => {
-    if (!tokens.access) return;
-    api("/me")
+    if (!authService.hasSession()) return;
+    meService
+      .get()
       .then(setUser)
-      .catch(() => tokens.clear())
+      .catch(() => authService.forget())
       .finally(() => setInitializing(false));
   }, []);
 
   // Drop the user whenever tokens are cleared (logout or expired refresh token)
   useEffect(
     () =>
-      tokens.onClear((reason) => {
+      authService.onSessionEnd((reason) => {
         setUser(null);
         if (reason === "expired") setNotice("Your session has expired. Please log in again.");
       }),
@@ -28,31 +29,22 @@ export function AuthProvider({ children }) {
   );
 
   const login = useCallback(async (username, password) => {
-    const pair = await api("/auth/login", {
-      method: "POST",
-      body: { username, password },
-      auth: false,
-    });
-    tokens.set(pair);
-    const me = await api("/me");
+    await authService.login(username, password);
+    const me = await meService.get();
     setNotice(null);
     setUser(me);
     return me;
   }, []);
 
   const signup = useCallback(
-    async ({ username, email, name, password }) => {
-      await api("/auth/signup", {
-        method: "POST",
-        body: { username, email, name, password },
-        auth: false,
-      });
-      return login(username, password);
+    async (data) => {
+      await authService.signup(data);
+      return login(data.username, data.password);
     },
     [login],
   );
 
-  const logout = useCallback(() => tokens.clear("logout"), []);
+  const logout = useCallback(() => authService.logout(), []);
 
   const value = useMemo(
     () => ({ user, setUser, initializing, login, signup, logout, notice, setNotice }),

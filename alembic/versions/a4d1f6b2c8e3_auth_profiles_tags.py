@@ -8,7 +8,6 @@ Create Date: 2026-11-24 12:00:00.000000
 
 from collections.abc import Sequence
 
-import bcrypt
 import sqlalchemy as sa
 
 from alembic import op
@@ -20,7 +19,6 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 DEMO_DOMAIN = "demo.example.com"
-DEMO_PASSWORD = "password123"
 # Not a valid bcrypt hash -> nobody can log in until the password is reset
 UNUSABLE_PASSWORD = "!"
 
@@ -36,23 +34,22 @@ def upgrade() -> None:
         sa.Column("token_version", sa.Integer(), server_default="0", nullable=False),
     )
 
-    # Backfill existing users: demo users get "<local part>" + a known password,
-    # any other pre-existing users get "<local part>_<id>" and an unusable password.
+    # Backfill existing users: seeded users get "<local part>", any other
+    # pre-existing users get "<local part>_<id>". Nobody gets a usable password:
+    # accounts must be created through /auth/signup.
     conn = op.get_bind()
     rows = conn.execute(sa.text("SELECT id, email FROM users")).all()
     for user_id, email in rows:
         local = email.split("@", 1)[0].lower()
         if email.endswith(f"@{DEMO_DOMAIN}"):
             username = local[:50]
-            password = bcrypt.hashpw(DEMO_PASSWORD.encode(), bcrypt.gensalt()).decode()
         else:
             username = f"{local[:40]}_{user_id}"
-            password = UNUSABLE_PASSWORD
         conn.execute(
             sa.text(
                 "UPDATE users SET username = :u, hashed_password = :p WHERE id = :id"
             ),
-            {"u": username, "p": password, "id": user_id},
+            {"u": username, "p": UNUSABLE_PASSWORD, "id": user_id},
         )
 
     op.alter_column("users", "username", nullable=False)

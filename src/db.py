@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Column,
     Date,
@@ -14,6 +15,7 @@ from sqlalchemy import (
     Table,
     Text,
     func,
+    true,
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
@@ -106,6 +108,10 @@ class Tag(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
     color: Mapped[str] = mapped_column(String(7), nullable=False, default="#6b7280")
+    # NULL = built-in (seeded) tag that nobody can modify
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -121,6 +127,9 @@ class Project(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_public: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
     owner_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
@@ -165,8 +174,10 @@ class Task(Base):
         nullable=False,
     )
 
-    project: Mapped[Project] = relationship(back_populates="tasks")
-    assignee: Mapped[User | None] = relationship(back_populates="assigned_tasks")
+    project: Mapped[Project] = relationship(back_populates="tasks", lazy="selectin")
+    assignee: Mapped[User | None] = relationship(
+        back_populates="assigned_tasks", lazy="selectin"
+    )
     tags: Mapped[list[Tag]] = relationship(
         secondary=task_tags,
         back_populates="tasks",

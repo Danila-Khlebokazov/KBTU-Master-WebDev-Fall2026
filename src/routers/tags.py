@@ -1,16 +1,22 @@
-from fastapi import APIRouter, HTTPException, Response, status
-from sqlalchemy import select
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db import DBSession, Tag, Task, commit_or_409, get_or_404, task_tags
-from dependencies import AUTH_RESPONSES, CurrentUser
-from schemas import ID, TagCreate, TagOut, TagUpdate, TaskOut
+from db import DBSession, Tag, Task, User, commit_or_409, get_or_404, task_tags
+from dependencies import AUTH_RESPONSES, FORBIDDEN, CurrentUser, OptionalUser, forbid
+from listing import list_tasks_page, paginate, search, where_all
+from permissions import task_visible
+from schemas import ID, TagCreate, TagOut, TagQuery, TagUpdate, TaskOut, TaskQuery
 
 router = APIRouter(prefix="/tags", tags=["tags"])
 
 NOT_FOUND = {404: {"description": "Tag not found"}}
 CONFLICT = {409: {"description": "Tag with this name already exists"}}
 DUPLICATE = "Tag with this name already exists"
+WRITE_ERRORS = {**AUTH_RESPONSES, **FORBIDDEN, **NOT_FOUND}
+TAG_COLUMNS = {"id": Tag.id, "name": func.lower(Tag.name), "created_at": Tag.created_at}
 
 
 async def resolve_tags(session: AsyncSession, tag_ids: list[int]) -> list[Tag]:
@@ -36,9 +42,32 @@ async def ensure_unique_name(
         raise HTTPException(status.HTTP_409_CONFLICT, DUPLICATE)
 
 
-@router.get("", response_model=list[TagOut])
-async def list_tags(session: DBSession):
-    return (await session.scalars(select(Tag).order_by(Tag.name))).all()
+@router.get(
+    "",
+    response_model=list[TagOut],
+    description="Total number of matches is returned in the `X-Total-Count` header.",
+    responses=AUTH_RESPONSES,
+)
+async def list_tags(
+    session: DBSession,
+    response: Response,
+    user: OptionalUser,
+    params: Annotated[TagQuery, Query()],
+):
+    if params.mine and user is None:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "Log in to filter your own tags",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    query = where_all(
+        select(Tag),
+        search(params.q, Tag.name),
+        Tag.created_by_id == user.id if params.mine and user else None,
+    )
+    return await paginate(
+        session, query, response, params, params.sort, TAG_COLUMNS, Tag.id
+    )
 
 
 @router.get("/{tag_id}", response_model=TagOut, responses=NOT_FOUND)
@@ -46,16 +75,27 @@ async def get_tag(tag_id: ID, session: DBSession):
     return await get_or_404(session, Tag, tag_id, "Tag")
 
 
-@router.get("/{tag_id}/tasks", response_model=list[TaskOut], responses=NOT_FOUND)
-async def list_tag_tasks(tag_id: ID, session: DBSession):
+@router.get(
+    "/{tag_id}/tasks",
+    response_model=list[TaskOut],
+    responses=NOT_FOUND,
+    description="Tasks with this tag that the caller can see. Supports all `/tasks` filters.",
+)
+async def list_tag_tasks(
+    tag_id: ID,
+    session: DBSession,
+    response: Response,
+    user: OptionalUser,
+    params: Annotated[TaskQuery, Query()],
+):
     await get_or_404(session, Tag, tag_id, "Tag")
-    result = await session.scalars(
-        select(Task)
-        .join(task_tags, task_tags.c.task_id == Task.id)
-        .where(task_tags.c.tag_id == tag_id)
-        .order_by(Task.id)
+    return await list_tasks_page(
+        session,
+        response,
+        params,
+        task_visible(user),
+        Task.id.in_(select(task_tags.c.task_id).where(task_tags.c.tag_id == tag_id)),
     )
-    return result.all()
 
 
 @router.post(
@@ -64,9 +104,9 @@ async def list_tag_tasks(tag_id: ID, session: DBSession):
     status_code=status.HTTP_201_CREATED,
     responses={**AUTH_RESPONSES, **CONFLICT},
 )
-async def create_tag(payload: TagCreate, _: CurrentUser, session: DBSession):
+async def create_tag(payload: TagCreate, user: CurrentUser, session: DBSession):
     await ensure_unique_name(session, payload.name)
-    tag = Tag(**payload.model_dump())
+    tag = Tag(**payload.model_dump(), created_by_id=user.id)
     session.add(tag)
     await commit_or_409(session, DUPLICATE)
     await session.refresh(tag)
@@ -76,27 +116,36 @@ async def create_tag(payload: TagCreate, _: CurrentUser, session: DBSession):
 @router.put(
     "/{tag_id}",
     response_model=TagOut,
-    responses={**AUTH_RESPONSES, **NOT_FOUND, **CONFLICT},
+    responses={**WRITE_ERRORS, **CONFLICT},
 )
 async def replace_tag(
-    tag_id: ID, payload: TagCreate, _: CurrentUser, session: DBSession
+    tag_id: ID, payload: TagCreate, user: CurrentUser, session: DBSession
 ):
-    return await _update(session, tag_id, payload.model_dump())
+    return await _update(session, tag_id, payload.model_dump(), user)
 
 
 @router.patch(
     "/{tag_id}",
     response_model=TagOut,
-    responses={**AUTH_RESPONSES, **NOT_FOUND, **CONFLICT},
+    responses={**WRITE_ERRORS, **CONFLICT},
 )
 async def update_tag(
-    tag_id: ID, payload: TagUpdate, _: CurrentUser, session: DBSession
+    tag_id: ID, payload: TagUpdate, user: CurrentUser, session: DBSession
 ):
-    return await _update(session, tag_id, payload.model_dump(exclude_unset=True))
+    return await _update(session, tag_id, payload.model_dump(exclude_unset=True), user)
 
 
-async def _update(session: AsyncSession, tag_id: int, data: dict) -> Tag:
+async def get_own_tag(session: AsyncSession, tag_id: int, user: User) -> Tag:
     tag = await get_or_404(session, Tag, tag_id, "Tag")
+    if tag.created_by_id is None:
+        raise forbid("Built-in tags cannot be modified")
+    if tag.created_by_id != user.id:
+        raise forbid("Only the tag creator can modify this tag")
+    return tag
+
+
+async def _update(session: AsyncSession, tag_id: int, data: dict, user: User) -> Tag:
+    tag = await get_own_tag(session, tag_id, user)
     if "name" in data:
         await ensure_unique_name(session, data["name"], exclude_id=tag_id)
     for field, value in data.items():
@@ -109,11 +158,11 @@ async def _update(session: AsyncSession, tag_id: int, data: dict) -> Tag:
 @router.delete(
     "/{tag_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses={**AUTH_RESPONSES, **NOT_FOUND},
+    responses=WRITE_ERRORS,
 )
-async def delete_tag(tag_id: ID, _: CurrentUser, session: DBSession):
-    """Delete a tag; it is removed from all tasks (DB cascade on task_tags)."""
-    tag = await get_or_404(session, Tag, tag_id, "Tag")
+async def delete_tag(tag_id: ID, user: CurrentUser, session: DBSession):
+    """Delete own tag; it is removed from all tasks (DB cascade on task_tags)."""
+    tag = await get_own_tag(session, tag_id, user)
     await session.delete(tag)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

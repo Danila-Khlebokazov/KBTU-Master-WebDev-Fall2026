@@ -1,16 +1,25 @@
-from fastapi import APIRouter, HTTPException, Response, status
-from sqlalchemy import select
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from sqlalchemy import func, select
 
 from db import DBSession, Profile, Project, Task, User, commit_or_409
 from dependencies import AUTH_RESPONSES, CurrentUser
+from listing import list_tasks_page
 from routers.auth import ensure_unique_identity
+from routers.projects import list_projects_page
 from schemas import (
+    MyStats,
     PasswordChange,
     ProfileOut,
     ProfileUpdate,
     ProfileWrite,
     ProjectOut,
+    ProjectQuery,
+    StatusCounts,
     TaskOut,
+    TaskQuery,
+    TaskStatus,
     TokenPair,
     UserMe,
     UserReplace,
@@ -105,19 +114,54 @@ async def change_password(
 
 
 @router.get("/projects", response_model=list[ProjectOut])
-async def my_projects(user: CurrentUser, session: DBSession):
-    result = await session.scalars(
-        select(Project).where(Project.owner_id == user.id).order_by(Project.id)
+async def my_projects(
+    user: CurrentUser,
+    session: DBSession,
+    response: Response,
+    params: Annotated[ProjectQuery, Query()],
+):
+    """Projects owned by me (public and private). Total in `X-Total-Count`."""
+    return await list_projects_page(
+        session, response, params, Project.owner_id == user.id
     )
-    return result.all()
 
 
 @router.get("/tasks", response_model=list[TaskOut])
-async def my_tasks(user: CurrentUser, session: DBSession):
-    result = await session.scalars(
-        select(Task).where(Task.assignee_id == user.id).order_by(Task.id)
+async def my_tasks(
+    user: CurrentUser,
+    session: DBSession,
+    response: Response,
+    params: Annotated[TaskQuery, Query()],
+):
+    """Tasks assigned to me. Supports all `/tasks` filters; total in `X-Total-Count`."""
+    return await list_tasks_page(session, response, params, Task.assignee_id == user.id)
+
+
+@router.get("/stats", response_model=MyStats)
+async def my_stats(user: CurrentUser, session: DBSession):
+    """Dashboard numbers for the current user."""
+    today = func.current_date()
+    owned = await session.scalar(
+        select(func.count()).select_from(Project).where(Project.owner_id == user.id)
     )
-    return result.all()
+    rows = await session.execute(
+        select(Task.status, func.count())
+        .where(Task.assignee_id == user.id)
+        .group_by(Task.status)
+    )
+    open_tasks = select(func.count()).where(
+        Task.assignee_id == user.id, Task.status != TaskStatus.DONE
+    )
+    overdue = await session.scalar(open_tasks.where(Task.due_date < today))
+    due_soon = await session.scalar(
+        open_tasks.where(Task.due_date.between(today, today + 7))
+    )
+    return MyStats(
+        owned_projects=owned,
+        assigned_tasks=StatusCounts(**dict(rows.tuples().all())),
+        overdue_tasks=overdue,
+        due_this_week=due_soon,
+    )
 
 
 # Profile (one-to-one)
