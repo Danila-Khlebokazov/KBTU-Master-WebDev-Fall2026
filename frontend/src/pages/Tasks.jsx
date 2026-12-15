@@ -1,10 +1,9 @@
 import { Link } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 import {
+  EmptyState,
   ErrorBox,
-  GuestCta,
   Pagination,
-  PrivacyBadge,
   SearchInput,
   Select,
   Spinner,
@@ -40,7 +39,7 @@ function assigneeFilter(value, user) {
   return { assignee_id: value };
 }
 
-// Public search over all visible tasks; every filter lives in the URL.
+// Search over tasks of all my projects; every filter lives in the URL.
 export default function Tasks() {
   const { user } = useAuth();
   const [query, setQuery] = useUrlState(DEFAULTS);
@@ -66,19 +65,19 @@ export default function Tasks() {
   );
 
   const assigneeOptions = [
-    ...(user ? [["me", "Assigned to me"]] : []),
+    ["me", "Assigned to me"],
     ["none", "Unassigned"],
     ...(lookups.data?.users ?? []).map((u) => [String(u.id), u.name]),
   ];
 
   return (
     <>
-      <h1>Tasks</h1>
-      <p className="muted">
-        Search tasks across {user ? "all projects you can see" : "all public projects"}. Filters are kept in the URL — reload or share the
-        link.
-      </p>
-      {!user && <GuestCta>Log in to see tasks of private projects and filter tasks assigned to you.</GuestCta>}
+      <div className="page-head">
+        <div>
+          <h1>Tasks</h1>
+          <p className="muted">Search tasks across all your projects. Filters are kept in the URL — reload or share the link.</p>
+        </div>
+      </div>
 
       <div className="toolbar">
         <SearchInput value={query.q} placeholder="Search title or description" onSearch={(q) => setQuery({ q })} />
@@ -131,7 +130,7 @@ export default function Tasks() {
       {loading && <Spinner />}
       <ErrorBox error={error || lookups.error} onRetry={reload} />
 
-      {data && data.items.length === 0 && <p className="muted">No tasks match your filters.</p>}
+      {data && data.items.length === 0 && <EmptyState icon="🔎" title="No tasks match your filters" />}
       {data && data.items.length > 0 && (
         <>
           <div className="table-wrap">
@@ -152,7 +151,7 @@ export default function Tasks() {
                   <tr key={t.id}>
                     <td>{t.title}</td>
                     <td>
-                      <Link to={`/projects/${t.project.id}`}>{t.project.name}</Link> <PrivacyBadge isPublic={t.project.is_public} />
+                      <Link to={`/projects/${t.project.id}`}>{t.project.name}</Link>
                     </td>
                     <td>
                       <StatusBadge status={t.status} />

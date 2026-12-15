@@ -23,4 +23,11 @@ export const projectsService = {
     return { items, total };
   },
   createTask: (id, body) => api(`/projects/${id}/tasks`, { method: "POST", body }),
+
+  // Members & invitations
+  members: (id) => api(`/projects/${id}/members`),
+  removeMember: (id, userId) => api(`/projects/${id}/members/${userId}`, { method: "DELETE" }),
+  invitations: (id) => api(`/projects/${id}/invitations`),
+  invite: (id, username) => api(`/projects/${id}/invitations`, { method: "POST", body: { username } }),
+  cancelInvitation: (id, invitationId) => api(`/projects/${id}/invitations/${invitationId}`, { method: "DELETE" }),
 };

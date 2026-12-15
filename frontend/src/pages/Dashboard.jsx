@@ -3,9 +3,10 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 import {
   Alert,
+  EmptyState,
   ErrorBox,
   Pagination,
-  PrivacyBadge,
+  RoleBadge,
   SearchInput,
   Select,
   Spinner,
@@ -13,12 +14,13 @@ import {
 } from "../components/common";
 import { pageParams, useAction, useApi, useUrlState } from "../hooks";
 import { meService, projectsService, TASK_STATUSES, tasksService } from "../services";
+import { InvitationList } from "./Invitations";
 import { isOverdue } from "./Tasks";
 
 const PROJECTS_PAGE = 6;
 const TASKS_PAGE = 10;
 
-const emptyProject = { name: "", description: "", is_public: true };
+const emptyProject = { name: "", description: "" };
 
 export function ProjectForm({ initial = emptyProject, submitLabel, onSubmit, onCancel }) {
   const [form, setForm] = useState(initial);
@@ -27,7 +29,7 @@ export function ProjectForm({ initial = emptyProject, submitLabel, onSubmit, onC
   const submit = async (e) => {
     e.preventDefault();
     const ok = await run(() =>
-      onSubmit({ name: form.name.trim(), description: form.description.trim() || null, is_public: form.is_public }),
+      onSubmit({ name: form.name.trim(), description: form.description.trim() || null }),
     );
     if (ok && !onCancel) setForm(emptyProject);
   };
@@ -49,10 +51,6 @@ export function ProjectForm({ initial = emptyProject, submitLabel, onSubmit, onC
         value={form.description ?? ""}
         onChange={(e) => setForm({ ...form, description: e.target.value })}
       />
-      <label className="inline checkbox">
-        <input type="checkbox" checked={!form.is_public} onChange={(e) => setForm({ ...form, is_public: !e.target.checked })} />
-        Private (only me and assignees can see it)
-      </label>
       <div className="row">
         <button className="btn btn-sm" disabled={pending}>
           {pending ? "Saving..." : submitLabel}
@@ -87,16 +85,17 @@ function ProjectCard({ project, onChanged, onDeleted }) {
     <article className="card">
       {editing ? (
         <ProjectForm
-          initial={{ name: project.name, description: project.description ?? "", is_public: project.is_public }}
+          initial={{ name: project.name, description: project.description ?? "" }}
           submitLabel="Save"
           onSubmit={update}
           onCancel={() => setEditing(false)}
         />
       ) : (
         <>
-          <h3>
-            {project.name} <PrivacyBadge isPublic={project.is_public} />
-          </h3>
+          <div className="project-card-head">
+            <h3>{project.name}</h3>
+            <RoleBadge role="owner" />
+          </div>
           <p className="muted clamp">{project.description || "No description"}</p>
           <Alert>{error}</Alert>
           <div className="row">
@@ -121,19 +120,24 @@ function Stats({ version }) {
   if (error) return <Alert>{error}</Alert>;
   if (!data) return null;
   const items = [
-    ["Projects owned", data.owned_projects],
-    ["To do", data.assigned_tasks.todo],
-    ["In progress", data.assigned_tasks.in_progress],
-    ["Done", data.assigned_tasks.done],
-    ["Due this week", data.due_this_week],
-    ["Overdue", data.overdue_tasks, data.overdue_tasks > 0 ? "stat-danger" : ""],
+    ["🗂️", "Projects owned", data.owned_projects],
+    ["🤝", "Joined projects", data.member_projects],
+    ["✉️", "Invitations", data.pending_invitations, data.pending_invitations > 0 ? "stat-accent" : ""],
+    ["📝", "To do", data.assigned_tasks.todo],
+    ["⚙️", "In progress", data.assigned_tasks.in_progress],
+    ["✅", "Done", data.assigned_tasks.done],
+    ["📅", "Due this week", data.due_this_week],
+    ["⏰", "Overdue", data.overdue_tasks, data.overdue_tasks > 0 ? "stat-danger" : ""],
   ];
   return (
     <div className="stats">
-      {items.map(([label, value, cls]) => (
+      {items.map(([icon, label, value, cls]) => (
         <div key={label} className={`stat ${cls ?? ""}`}>
-          <div className="stat-value">{value}</div>
-          <div className="small muted">{label}</div>
+          <div className="stat-icon">{icon}</div>
+          <div>
+            <div className="stat-value">{value}</div>
+            <div className="small muted">{label}</div>
+          </div>
         </div>
       ))}
     </div>
@@ -175,7 +179,7 @@ function AssignedTasks({ query, setQuery, onChanged }) {
       {loading && <Spinner />}
       <ErrorBox error={error} onRetry={reload} />
       <Alert>{action.error}</Alert>
-      {data && data.items.length === 0 && <p className="muted">Nothing here 🎉</p>}
+      {data && data.items.length === 0 && <EmptyState icon="🎉" title="Nothing assigned to you" />}
       {data && data.items.length > 0 && (
         <>
           <div className="table-wrap">
@@ -250,11 +254,29 @@ export default function Dashboard() {
 
   return (
     <>
-      <h1>Hi, {user.name.split(" ")[0]} 👋</h1>
+      <div className="page-head">
+        <div>
+          <h1>Hi, {user.name.split(" ")[0]} 👋</h1>
+          <p className="muted">Here is what is going on in your projects.</p>
+        </div>
+        <Link to="/projects" className="btn btn-outline btn-sm">
+          All projects →
+        </Link>
+      </div>
       <Stats version={statsVersion} />
 
+      <section className="card">
+        <div className="section-head">
+          <h2>Pending invitations</h2>
+          <Link to="/invitations" className="small">
+            View all
+          </Link>
+        </div>
+        <InvitationList compact onChanged={refreshStats} />
+      </section>
+
       <div className="section-head">
-        <h2>My projects</h2>
+        <h2>Projects I own</h2>
         <SearchInput value={query.q} placeholder="Search my projects" onSearch={(q) => setQuery({ q, page: 1 })} />
       </div>
       <div className="grid">

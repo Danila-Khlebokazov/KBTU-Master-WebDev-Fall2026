@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "17fa8051-5e89-5c1e-943c-bf9cbb3244e7",
     "name": "Endterm Task Tracker API",
-    "description": "Complete collection for the Task Tracker API (FastAPI + PostgreSQL + JWT).\n\nRun the whole collection top to bottom (Collection Runner or `npx newman run`). Signup/login store tokens in collection variables; collection-level auth uses the Bearer token `{{accessToken}}`. Requests marked *guest* use no auth, *other user* uses `{{assigneeToken}}`.\n\nCovers: auth (signup, login, refresh, logout, change password), permissions (401/403/404 for private data), CRUD for users/profiles/projects/tasks/tags, filtering, search, sorting and pagination (X-Total-Count header), validation errors (422) and conflicts (409). Every run creates its own users and cleans up afterwards.",
+    "description": "Complete collection for the Task Tracker API (FastAPI + PostgreSQL + JWT).\n\nRun the whole collection top to bottom (Collection Runner or `npx newman run`). Signup/login store tokens in collection variables; collection-level auth uses the Bearer token `{{accessToken}}` (project owner). Requests marked *guest* use no auth, *member* / *other user* use `{{assigneeToken}}`.\n\nThere is no public content: guests get 401 everywhere except signup/login/refresh/health. Covers auth (signup, login, refresh, logout, change password), invitations (invite, accept, decline, cancel), members (list, leave, remove), permissions (401/403/404), CRUD for users/profiles/projects/tasks/tags, filtering, search, sorting and pagination (X-Total-Count header), validation errors (422) and conflicts (409). Every run creates its own users and cleans up afterwards.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -82,6 +82,18 @@
     },
     {
       "key": "builtinTagId",
+      "value": ""
+    },
+    {
+      "key": "invitationId",
+      "value": ""
+    },
+    {
+      "key": "invitation2Id",
+      "value": ""
+    },
+    {
+      "key": "memberTaskId",
       "value": ""
     }
   ],
@@ -1091,7 +1103,7 @@
           ]
         },
         {
-          "name": "Get user's profile (public)",
+          "name": "Get user's profile (by id)",
           "request": {
             "method": "GET",
             "header": [],
@@ -1105,9 +1117,6 @@
                 "{{ownerId}}",
                 "profile"
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -1165,9 +1174,6 @@
                 "{{ownerId}}",
                 "profile"
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -1185,10 +1191,10 @@
       ]
     },
     {
-      "name": "Users (public)",
+      "name": "Users",
       "item": [
         {
-          "name": "List users",
+          "name": "List users - guest (401)",
           "request": {
             "method": "GET",
             "header": [],
@@ -1203,6 +1209,33 @@
             },
             "auth": {
               "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List users",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
             }
           },
           "event": [
@@ -1234,9 +1267,6 @@
                 "users",
                 "{{ownerId}}"
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -1265,9 +1295,6 @@
                 "users",
                 "999999"
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -1297,9 +1324,6 @@
                 "1",
                 "profile"
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -1341,9 +1365,6 @@
                   "value": "5"
                 }
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -1381,9 +1402,6 @@
                   "value": "1000"
                 }
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -1404,7 +1422,40 @@
       "name": "Tags (M:N with tasks)",
       "item": [
         {
-          "name": "List tags (public)",
+          "name": "List tags",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tags",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tags"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Seeded tags\", () => pm.expect(j.length).to.be.at.least(10));",
+                  "pm.test(\"X-Total-Count header\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.be.a(\"number\").and.not.NaN);",
+                  "const builtin = j.find(t => t.created_by_id === null);",
+                  "pm.test(\"Has built-in tags\", () => pm.expect(builtin).to.be.an(\"object\"));",
+                  "pm.collectionVariables.set(\"builtinTagId\", builtin.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List tags - guest (401)",
           "request": {
             "method": "GET",
             "header": [],
@@ -1427,13 +1478,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Seeded tags\", () => pm.expect(j.length).to.be.at.least(10));",
-                  "pm.test(\"X-Total-Count header\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.be.a(\"number\").and.not.NaN);",
-                  "const builtin = j.find(t => t.created_by_id === null);",
-                  "pm.test(\"Has built-in tags\", () => pm.expect(builtin).to.be.an(\"object\"));",
-                  "pm.collectionVariables.set(\"builtinTagId\", builtin.id);"
+                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
                 ]
               }
             }
@@ -1667,9 +1712,6 @@
                 "tags",
                 "{{tagId}}"
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -1987,6 +2029,7 @@
     },
     {
       "name": "Projects",
+      "description": "Every project is private: only the owner and accepted members can see it (others get 404, guests 401).",
       "item": [
         {
           "name": "Create project - no token (401)",
@@ -2071,14 +2114,14 @@
                   "const j = pm.response.json();",
                   "pm.collectionVariables.set(\"projectId\", j.id);",
                   "pm.test(\"Owned by me\", () => pm.expect(j.owner_id).to.eql(Number(pm.collectionVariables.get(\"ownerId\"))));",
-                  "pm.test(\"Public by default\", () => pm.expect(j.is_public).to.eql(true));"
+                  "pm.test(\"No public flag\", () => pm.expect(j).to.not.have.property(\"is_public\"));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Create private project",
+          "name": "Create second project",
           "request": {
             "method": "POST",
             "header": [
@@ -2098,7 +2141,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Secret roadmap\",\n  \"description\": \"Only owner and assignees\",\n  \"is_public\": false\n}",
+              "raw": "{\n  \"name\": \"Second project\",\n  \"description\": \"Only owner and invited members\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2113,27 +2156,65 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"privateProjectId\", j.id);",
-                  "pm.test(\"Is private\", () => pm.expect(j.is_public).to.eql(false));"
+                  "pm.collectionVariables.set(\"privateProjectId\", pm.response.json().id);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Get private project - guest (404)",
+          "name": "Create project - invalid body (422)",
           "request": {
-            "method": "GET",
-            "header": [],
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}",
+              "raw": "{{baseUrl}}/projects",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "projects",
-                "{{privateProjectId}}"
+                "projects"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"\",\n  \"is_public\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List projects - guest (401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects"
               ]
             },
             "auth": {
@@ -2146,25 +2227,56 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Get private project - other user (404)",
+          "name": "Get project - guest (401)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}",
+              "raw": "{{baseUrl}}/projects/{{projectId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "projects",
-                "{{privateProjectId}}"
+                "{{projectId}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get project - not a member (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}"
               ]
             },
             "auth": {
@@ -2191,18 +2303,18 @@
           ]
         },
         {
-          "name": "Get private project - owner",
+          "name": "Get project - owner",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}",
+              "raw": "{{baseUrl}}/projects/{{projectId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "projects",
-                "{{privateProjectId}}"
+                "{{projectId}}"
               ]
             }
           },
@@ -2213,14 +2325,16 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Private\", () => pm.expect(pm.response.json().is_public).to.eql(false));"
+                  "const j = pm.response.json();",
+                  "pm.test(\"Owner nested\", () => pm.expect(j.owner.username).to.be.a(\"string\"));",
+                  "pm.test(\"Role owner, no members yet\", () => { pm.expect(j.role).to.eql(\"owner\"); pm.expect(j.member_count).to.eql(0); });"
                 ]
               }
             }
           ]
         },
         {
-          "name": "List owner's projects - guest sees public only",
+          "name": "List projects - non-member sees none of them",
           "request": {
             "method": "GET",
             "header": [],
@@ -2240,7 +2354,14 @@
               ]
             },
             "auth": {
-              "type": "noauth"
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
             }
           },
           "event": [
@@ -2250,15 +2371,14 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Only public project\", () => pm.expect(pm.response.headers.get(\"X-Total-Count\")).to.eql(\"1\"));",
-                  "pm.test(\"No private projects\", () => pm.response.json().forEach(p => pm.expect(p.is_public).to.eql(true)));"
+                  "pm.test(\"Nothing visible\", () => pm.expect(pm.response.headers.get(\"X-Total-Count\")).to.eql(\"0\"));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "List owner's projects - owner sees private too",
+          "name": "List my projects (owner, newest first)",
           "request": {
             "method": "GET",
             "header": [],
@@ -2297,118 +2417,12 @@
           ]
         },
         {
-          "name": "Filter projects by visibility (is_public=false)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects?is_public=false",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects"
-              ],
-              "query": [
-                {
-                  "key": "is_public",
-                  "value": "false"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"X-Total-Count header\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.be.a(\"number\").and.not.NaN);",
-                  "pm.test(\"Only private\", () => pm.response.json().forEach(p => pm.expect(p.is_public).to.eql(false)));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Create project - invalid body (422)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"\",\n  \"owner_id\": 1\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "List projects (public)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
           "name": "Search projects (q, sort, pagination)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/projects?q=app&sort=name&limit=2&offset=0",
+              "raw": "{{baseUrl}}/projects?q=project&sort=name&limit=2&offset=0",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -2418,7 +2432,7 @@
               "query": [
                 {
                   "key": "q",
-                  "value": "app"
+                  "value": "project"
                 },
                 {
                   "key": "sort",
@@ -2433,9 +2447,6 @@
                   "value": "0"
                 }
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -2448,7 +2459,7 @@
                   "pm.test(\"X-Total-Count header\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.be.a(\"number\").and.not.NaN);",
                   "const j = pm.response.json();",
                   "pm.test(\"Page size respected\", () => pm.expect(j.length).to.be.at.most(2));",
-                  "pm.test(\"All match q\", () => j.forEach(p => pm.expect((p.name + \" \" + (p.description || \"\")).toLowerCase()).to.include(\"app\")));",
+                  "pm.test(\"All match q\", () => j.forEach(p => pm.expect((p.name + \" \" + (p.description || \"\")).toLowerCase()).to.include(\"project\")));",
                   "pm.test(\"Sorted by name\", () => pm.expect(j.map(p => p.name.toLowerCase())).to.eql(j.map(p => p.name.toLowerCase()).sort()));"
                 ]
               }
@@ -2461,7 +2472,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/projects?sort=id&limit=5&offset=5",
+              "raw": "{{baseUrl}}/projects?sort=id&limit=1&offset=1",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -2475,16 +2486,13 @@
                 },
                 {
                   "key": "limit",
-                  "value": "5"
+                  "value": "1"
                 },
                 {
                   "key": "offset",
-                  "value": "5"
+                  "value": "1"
                 }
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -2495,8 +2503,76 @@
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
                   "const j = pm.response.json();",
-                  "pm.test(\"Ascending ids\", () => pm.expect(j.map(p => p.id)).to.eql(j.map(p => p.id).sort((a, b) => a - b)));",
-                  "pm.test(\"At most 5\", () => pm.expect(j.length).to.be.at.most(5));"
+                  "pm.test(\"At most 1\", () => pm.expect(j.length).to.be.at.most(1));",
+                  "pm.test(\"Second id\", () => pm.expect(j[0].id).to.eql(Number(pm.collectionVariables.get(\"privateProjectId\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Filter projects by role (role=owner)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects?role=owner",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects"
+              ],
+              "query": [
+                {
+                  "key": "role",
+                  "value": "owner"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"X-Total-Count header\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.be.a(\"number\").and.not.NaN);",
+                  "pm.test(\"Only mine\", () => pm.response.json().forEach(p => pm.expect(p.owner_id).to.eql(Number(pm.collectionVariables.get(\"ownerId\")))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List projects - invalid role (422)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects?role=admin",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects"
+              ],
+              "query": [
+                {
+                  "key": "role",
+                  "value": "admin"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
                 ]
               }
             }
@@ -2521,9 +2597,6 @@
                   "value": "password"
                 }
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -2533,39 +2606,6 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get project (public, with owner)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Owner nested\", () => pm.expect(j.owner.username).to.be.a(\"string\"));"
                 ]
               }
             }
@@ -2649,14 +2689,1009 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Patched\", () => pm.expect(pm.response.json().description).to.eql(\"Patched\"));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Update project - not owner (403)",
+          "name": "Update project - not a member (404)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Hijack\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transfer ownership - not a member (422)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"owner_id\": {{assigneeId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update project - not found (404)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/999999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "999999"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"x\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My projects (/me/projects)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me/projects",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me",
+                "projects"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Contains project\", () => pm.expect(pm.response.json().map(p => p.id)).to.include(Number(pm.collectionVariables.get(\"projectId\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "User's projects (/users/{id}/projects)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{ownerId}}/projects",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{ownerId}}",
+                "projects"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Two projects\", () => pm.expect(pm.response.headers.get(\"X-Total-Count\")).to.eql(\"2\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Members & invitations",
+      "description": "Owner invites a registered user by username; the user accepts or declines. Accepted members see the project and work on its tasks.",
+      "item": [
+        {
+          "name": "Invite - no token (401)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "invitations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invite - not a member (404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "invitations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"owner_{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invite - unknown username (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "invitations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"nobody_{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invite - yourself (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "invitations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"owner_{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invite - invalid body (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "invitations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user\": \"x\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invite user to project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "invitations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
+                  "const j = pm.response.json();",
+                  "pm.collectionVariables.set(\"invitationId\", j.id);",
+                  "pm.test(\"Pending\", () => pm.expect(j.status).to.eql(\"pending\"));",
+                  "pm.test(\"Invited user + inviter\", () => { pm.expect(j.user.id).to.eql(Number(pm.collectionVariables.get(\"assigneeId\"))); pm.expect(j.invited_by.id).to.eql(Number(pm.collectionVariables.get(\"ownerId\"))); });",
+                  "pm.test(\"Project embedded\", () => pm.expect(j.project.id).to.eql(Number(pm.collectionVariables.get(\"projectId\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invite - already invited (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "invitations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 409\", function () { pm.response.to.have.status(409); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Project invitations (owner)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "invitations"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Contains invitation\", () => pm.expect(pm.response.json().map(i => i.id)).to.include(Number(pm.collectionVariables.get(\"invitationId\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Project invitations - not owner (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "invitations"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Assign task to not-yet-member (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/tasks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "tasks"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Too early\",\n  \"assignee_id\": {{assigneeId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My invitations (invited user)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me",
+                "invitations"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "const inv = j.find(i => i.id === Number(pm.collectionVariables.get(\"invitationId\")));",
+                  "pm.test(\"Invitation listed\", () => pm.expect(inv).to.be.an(\"object\"));",
+                  "pm.test(\"From owner\", () => pm.expect(inv.invited_by.id).to.eql(Number(pm.collectionVariables.get(\"ownerId\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invited user still cannot see project (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Accept someone else's invitation (404)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me/invitations/{{invitationId}}/accept",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me",
+                "invitations",
+                "{{invitationId}}",
+                "accept"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Accept invitation",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me/invitations/{{invitationId}}/accept",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me",
+                "invitations",
+                "{{invitationId}}",
+                "accept"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Accepted\", () => { pm.expect(j.status).to.eql(\"accepted\"); pm.expect(j.responded_at).to.be.a(\"string\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Accept again (404)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me/invitations/{{invitationId}}/accept",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me",
+                "invitations",
+                "{{invitationId}}",
+                "accept"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invite - already member (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "invitations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 409\", function () { pm.response.to.have.status(409); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get project - member",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Role member\", () => pm.expect(j.role).to.eql(\"member\"));",
+                  "pm.test(\"One member\", () => pm.expect(j.member_count).to.eql(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Project members",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/members",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "members"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Owner + member\", () => pm.expect(j.map(m => m.role)).to.eql([\"owner\", \"member\"]));",
+                  "pm.test(\"Member is invited user\", () => pm.expect(j[1].user.id).to.eql(Number(pm.collectionVariables.get(\"assigneeId\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Joined projects (role=member)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects?role=member",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects"
+              ],
+              "query": [
+                {
+                  "key": "role",
+                  "value": "member"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Project visible\", () => pm.expect(pm.response.json().map(p => p.id)).to.eql([Number(pm.collectionVariables.get(\"projectId\"))]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update project - member is not owner (403)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -2708,7 +3743,7 @@
           ]
         },
         {
-          "name": "Delete project - not owner (403)",
+          "name": "Delete project - member is not owner (403)",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -2746,9 +3781,9 @@
           ]
         },
         {
-          "name": "Update project - not found (404)",
+          "name": "Invite - member is not owner (403)",
           "request": {
-            "method": "PATCH",
+            "method": "POST",
             "header": [
               {
                 "key": "Content-Type",
@@ -2756,23 +3791,168 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/projects/999999",
+              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "projects",
-                "999999"
+                "{{projectId}}",
+                "invitations"
               ]
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"x\"\n}",
+              "raw": "{\n  \"username\": \"owner_{{runId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 403\", function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Owner cannot leave (400)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/members/{{ownerId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "members",
+                "{{ownerId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invite to second project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{privateProjectId}}",
+                "invitations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.collectionVariables.set(\"invitation2Id\", pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel invitation (owner)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/invitations/{{invitation2Id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{privateProjectId}}",
+                "invitations",
+                "{{invitation2Id}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel invitation - already gone (404)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/invitations/{{invitation2Id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{privateProjectId}}",
+                "invitations",
+                "{{invitation2Id}}"
+              ]
             }
           },
           "event": [
@@ -2788,18 +3968,74 @@
           ]
         },
         {
-          "name": "My projects",
+          "name": "Invite to second project again",
           "request": {
-            "method": "GET",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/invitations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{privateProjectId}}",
+                "invitations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.collectionVariables.set(\"invitation2Id\", pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Decline invitation",
+          "request": {
+            "method": "POST",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/me/projects",
+              "raw": "{{baseUrl}}/me/invitations/{{invitation2Id}}/decline",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "me",
-                "projects"
+                "invitations",
+                "{{invitation2Id}}",
+                "decline"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
               ]
             }
           },
@@ -2809,32 +4045,34 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Contains project\", () => pm.expect(j.map(p => p.id)).to.include(Number(pm.collectionVariables.get(\"projectId\"))));"
+                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
                 ]
               }
             }
           ]
         },
         {
-          "name": "My projects - private filter",
+          "name": "My invitations - empty after decline",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/me/projects?is_public=false",
+              "raw": "{{baseUrl}}/me/invitations",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "me",
-                "projects"
-              ],
-              "query": [
+                "invitations"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
                 {
-                  "key": "is_public",
-                  "value": "false"
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
                 }
               ]
             }
@@ -2846,30 +4084,36 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Only my private project\", () => pm.expect(pm.response.json().map(p => p.id)).to.eql([Number(pm.collectionVariables.get(\"privateProjectId\"))]));"
+                  "pm.test(\"No pending invitations\", () => pm.expect(pm.response.json()).to.eql([]));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "User's projects (public)",
+          "name": "Second project - still hidden after decline (404)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/users/{{ownerId}}/projects",
+              "raw": "{{baseUrl}}/projects/{{privateProjectId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "users",
-                "{{ownerId}}",
-                "projects"
+                "projects",
+                "{{privateProjectId}}"
               ]
             },
             "auth": {
-              "type": "noauth"
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
             }
           },
           "event": [
@@ -2878,7 +4122,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
                 ]
               }
             }
@@ -2888,9 +4132,10 @@
     },
     {
       "name": "Tasks",
+      "description": "Participants (owner + members) create, edit, move and assign tasks; only the owner deletes them. Assignees must be participants.",
       "item": [
         {
-          "name": "Create task in project",
+          "name": "Create task in project (assign member)",
           "request": {
             "method": "POST",
             "header": [
@@ -3023,7 +4268,7 @@
           ]
         },
         {
-          "name": "Create task - not project owner (403)",
+          "name": "Create task - by member",
           "request": {
             "method": "POST",
             "header": [
@@ -3040,6 +4285,62 @@
               "path": [
                 "projects",
                 "{{projectId}}",
+                "tasks"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Member task\",\n  \"priority\": 3,\n  \"assignee_id\": {{ownerId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
+                  "const j = pm.response.json();",
+                  "pm.collectionVariables.set(\"memberTaskId\", j.id);",
+                  "pm.test(\"Assigned to owner\", () => pm.expect(j.assignee_id).to.eql(Number(pm.collectionVariables.get(\"ownerId\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create task - not a member (404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/tasks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{privateProjectId}}",
                 "tasks"
               ]
             },
@@ -3069,7 +4370,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 403\", function () { pm.response.to.have.status(403); });"
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
                 ]
               }
             }
@@ -3122,7 +4423,51 @@
           ]
         },
         {
-          "name": "Project's tasks (public)",
+          "name": "Create task in second project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/tasks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{privateProjectId}}",
+                "tasks"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Secret task\",\n  \"priority\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.collectionVariables.set(\"privateTaskId\", pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Project's tasks",
           "request": {
             "method": "GET",
             "header": [],
@@ -3138,7 +4483,14 @@
               ]
             },
             "auth": {
-              "type": "noauth"
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
             }
           },
           "event": [
@@ -3147,14 +4499,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Two tasks\", () => pm.expect(pm.response.headers.get(\"X-Total-Count\")).to.eql(\"2\"));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "List tasks (public)",
+          "name": "List tasks - guest (401)",
           "request": {
             "method": "GET",
             "header": [],
@@ -3177,14 +4530,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
+                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Get task (public)",
+          "name": "Get task - member",
           "request": {
             "method": "GET",
             "header": [],
@@ -3196,81 +4549,6 @@
               "path": [
                 "tasks",
                 "{{taskId}}"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Create task in private project (assign other user)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/tasks",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{privateProjectId}}",
-                "tasks"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"title\": \"Secret task\",\n  \"priority\": 2,\n  \"assignee_id\": {{assigneeId}}\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
-                  "pm.collectionVariables.set(\"privateTaskId\", pm.response.json().id);"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get private project - assignee can see it now",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{privateProjectId}}"
               ]
             },
             "auth": {
@@ -3297,7 +4575,7 @@
           ]
         },
         {
-          "name": "Get private task - guest (404)",
+          "name": "Get task of second project - not a member (404)",
           "request": {
             "method": "GET",
             "header": [],
@@ -3312,7 +4590,14 @@
               ]
             },
             "auth": {
-              "type": "noauth"
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
             }
           },
           "event": [
@@ -3328,7 +4613,7 @@
           ]
         },
         {
-          "name": "Private project's tasks - guest (404)",
+          "name": "Second project's tasks - not a member (404)",
           "request": {
             "method": "GET",
             "header": [],
@@ -3344,7 +4629,14 @@
               ]
             },
             "auth": {
-              "type": "noauth"
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
             }
           },
           "event": [
@@ -3360,7 +4652,7 @@
           ]
         },
         {
-          "name": "Search tasks - guest does not see private",
+          "name": "Search tasks - non-member does not see them",
           "request": {
             "method": "GET",
             "header": [],
@@ -3375,12 +4667,19 @@
               "query": [
                 {
                   "key": "q",
-                  "value": "Secret task"
+                  "value": "Secret%20task"
                 }
               ]
             },
             "auth": {
-              "type": "noauth"
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
             }
           },
           "event": [
@@ -3397,12 +4696,12 @@
           ]
         },
         {
-          "name": "Search tasks - assignee sees private",
+          "name": "Search tasks - owner sees them",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/tasks?q=secret%20task&assignee_id={{assigneeId}}",
+              "raw": "{{baseUrl}}/tasks?q=secret%20task",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -3412,21 +4711,7 @@
               "query": [
                 {
                   "key": "q",
-                  "value": "secret task"
-                },
-                {
-                  "key": "assignee_id",
-                  "value": "{{assigneeId}}"
-                }
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
+                  "value": "secret%20task"
                 }
               ]
             }
@@ -3439,6 +4724,48 @@
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
                   "pm.test(\"Visible\", () => pm.expect(pm.response.json().map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"privateTaskId\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Assign to non-member (422)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tasks/{{privateTaskId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks",
+                "{{privateTaskId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assignee_id\": {{assigneeId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
                 ]
               }
             }
@@ -3479,9 +4806,6 @@
                   "value": "0"
                 }
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -3524,9 +4848,6 @@
                   "value": "{{projectId}}"
                 }
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -3570,9 +4891,6 @@
                   "value": "due_date"
                 }
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -3613,9 +4931,6 @@
                   "value": "50"
                 }
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -3655,9 +4970,6 @@
                   "value": "10"
                 }
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -3667,7 +4979,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"No assignee\", () => pm.response.json().forEach(t => pm.expect(t.assignee_id).to.eql(null)));"
+                  "pm.test(\"No assignee\", () => pm.response.json().forEach(t => pm.expect(t.assignee_id).to.eql(null)));",
+                  "pm.test(\"Contains second-project task\", () => pm.expect(pm.response.json().map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"privateTaskId\"))));"
                 ]
               }
             }
@@ -3696,9 +5009,6 @@
                   "value": "2026-01-01"
                 }
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -3732,9 +5042,6 @@
                   "value": "archived"
                 }
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -3794,7 +5101,7 @@
           ]
         },
         {
-          "name": "Update task (PATCH) by assignee",
+          "name": "Update task (PATCH) by member",
           "request": {
             "method": "PATCH",
             "header": [
@@ -3840,15 +5147,14 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Done\", () => pm.expect(j.status).to.eql(\"done\"));"
+                  "pm.test(\"Done\", () => pm.expect(pm.response.json().status).to.eql(\"done\"));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Reassign task - assignee is not owner (403)",
+          "name": "Member takes a task (reassign)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -3858,18 +5164,18 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/tasks/{{taskId}}",
+              "raw": "{{baseUrl}}/tasks/{{memberTaskId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "tasks",
-                "{{taskId}}"
+                "{{memberTaskId}}"
               ]
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"assignee_id\": {{ownerId}}\n}",
+              "raw": "{\n  \"assignee_id\": {{assigneeId}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3893,7 +5199,145 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 403\", function () { pm.response.to.have.status(403); });"
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Assigned to member\", () => pm.expect(pm.response.json().assignee_id).to.eql(Number(pm.collectionVariables.get(\"assigneeId\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Move task - member of source only (422)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tasks/{{taskId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks",
+                "{{taskId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_id\": {{privateProjectId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Move task - assignee not member of target (422)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tasks/{{taskId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks",
+                "{{taskId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_id\": {{privateProjectId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Move task between own projects",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tasks/{{privateTaskId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks",
+                "{{privateTaskId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_id\": {{projectId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Moved\", () => pm.expect(pm.response.json().project.id).to.eql(Number(pm.collectionVariables.get(\"projectId\"))));"
                 ]
               }
             }
@@ -3936,8 +5380,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"One tag\", () => pm.expect(j.tags.length).to.eql(1));"
+                  "pm.test(\"One tag\", () => pm.expect(pm.response.json().tags.length).to.eql(1));"
                 ]
               }
             }
@@ -3986,7 +5429,7 @@
           ]
         },
         {
-          "name": "Delete task - assignee is not owner (403)",
+          "name": "Delete task - member is not owner (403)",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -4024,7 +5467,7 @@
           ]
         },
         {
-          "name": "Tag's tasks (public)",
+          "name": "Tag's tasks",
           "request": {
             "method": "GET",
             "header": [],
@@ -4038,9 +5481,6 @@
                 "{{tag2Id}}",
                 "tasks"
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -4050,15 +5490,14 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Contains task\", () => pm.expect(j.map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"taskId\"))));"
+                  "pm.test(\"Contains task\", () => pm.expect(pm.response.json().map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"taskId\"))));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Assignee's tasks (/me/tasks)",
+          "name": "Member's tasks (/me/tasks)",
           "request": {
             "method": "GET",
             "header": [],
@@ -4092,7 +5531,7 @@
                   "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
                   "const j = pm.response.json();",
                   "pm.test(\"Has task\", () => pm.expect(j.map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"taskId\"))));",
-                  "pm.test(\"Includes private-project task\", () => pm.expect(j.length).to.eql(2));"
+                  "pm.test(\"Two tasks assigned\", () => pm.expect(j.length).to.eql(2));"
                 ]
               }
             }
@@ -4183,8 +5622,8 @@
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
                   "const j = pm.response.json();",
-                  "pm.test(\"Counts\", () => { pm.expect(j.assigned_tasks.done).to.be.at.least(1); pm.expect(j.assigned_tasks.todo).to.be.at.least(1); pm.expect(j.owned_projects).to.eql(0); });",
-                  "pm.test(\"Has overdue/due soon\", () => pm.expect(j).to.have.keys(\"owned_projects\", \"assigned_tasks\", \"overdue_tasks\", \"due_this_week\"));"
+                  "pm.test(\"Counts\", () => { pm.expect(j.assigned_tasks.done).to.be.at.least(1); pm.expect(j.assigned_tasks.todo).to.be.at.least(1); pm.expect(j.owned_projects).to.eql(0); pm.expect(j.member_projects).to.eql(1); pm.expect(j.pending_invitations).to.eql(0); });",
+                  "pm.test(\"All keys\", () => pm.expect(j).to.have.keys(\"owned_projects\", \"member_projects\", \"pending_invitations\", \"assigned_tasks\", \"overdue_tasks\", \"due_this_week\"));"
                 ]
               }
             }
@@ -4222,7 +5661,7 @@
           ]
         },
         {
-          "name": "User's assigned tasks (public)",
+          "name": "User's assigned tasks",
           "request": {
             "method": "GET",
             "header": [],
@@ -4236,9 +5675,6 @@
                 "{{assigneeId}}",
                 "tasks"
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -4247,7 +5683,211 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Contains task\", () => pm.expect(pm.response.json().map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"taskId\"))));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Members - leave / remove",
+      "description": "A member leaves the project; their tasks become unassigned.",
+      "item": [
+        {
+          "name": "Remove member - not found (404)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/members/999999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "members",
+                "999999"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Member leaves project",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/members/{{assigneeId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "members",
+                "{{assigneeId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Former member cannot see project (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{assigneeToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Tasks of former member are unassigned",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tasks/{{taskId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tasks",
+                "{{taskId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Unassigned\", () => pm.expect(pm.response.json().assignee_id).to.eql(null));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Remove member - not a member anymore (404)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/members/{{assigneeId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "members",
+                "{{assigneeId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Members after leaving",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects/{{projectId}}/members",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects",
+                "{{projectId}}",
+                "members"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Only owner\", () => pm.expect(pm.response.json().map(m => m.role)).to.eql([\"owner\"]));"
                 ]
               }
             }
@@ -4751,9 +6391,6 @@
                 "tasks",
                 "{{taskId}}"
               ]
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -4918,6 +6555,34 @@
           ]
         },
         {
+          "name": "Get user - deleted (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{assigneeId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{assigneeId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Delete account (owner)",
           "request": {
             "method": "DELETE",
@@ -4939,37 +6604,6 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get user - deleted (404)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/users/{{ownerId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "users",
-                "{{ownerId}}"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
                 ]
               }
             }

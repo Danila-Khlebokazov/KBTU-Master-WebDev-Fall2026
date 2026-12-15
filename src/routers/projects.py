@@ -1,13 +1,19 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db import DBSession, Project, Task, User, ensure_exists
-from dependencies import AUTH_RESPONSES, FORBIDDEN, CurrentUser, OptionalUser, forbid
+from db import DBSession, Project, ProjectMember, Task, User
+from dependencies import AUTH_RESPONSES, FORBIDDEN, CurrentUser, forbid
 from listing import PROJECT_COLUMNS, list_tasks_page, paginate, search, where_all
-from permissions import get_visible_project, project_visible
+from permissions import (
+    ACCEPTED,
+    ensure_assignable,
+    get_visible_project,
+    member_project_ids,
+    project_visible,
+)
 from routers.tags import resolve_tags
 from schemas import (
     ID,
@@ -21,9 +27,9 @@ from schemas import (
     TaskQuery,
 )
 
-router = APIRouter(prefix="/projects", tags=["projects"])
+router = APIRouter(prefix="/projects", tags=["projects"], responses=AUTH_RESPONSES)
 
-NOT_FOUND = {404: {"description": "Project not found (or private)"}}
+NOT_FOUND = {404: {"description": "Project not found (or you are not a member)"}}
 WRITE_ERRORS = {**AUTH_RESPONSES, **FORBIDDEN, **NOT_FOUND}
 LIST_DESCRIPTION = "Total number of matches is returned in the `X-Total-Count` header."
 
@@ -37,20 +43,27 @@ async def get_owned_project(
     return project
 
 
-def project_conditions(params: ProjectQuery):
+def project_conditions(params: ProjectQuery, user: User):
+    role = None
+    if params.role == "owner":
+        role = Project.owner_id == user.id
+    elif params.role == "member":
+        role = Project.id.in_(member_project_ids(user.id))
     return [
         search(params.q, Project.name, Project.description),
         Project.owner_id == params.owner_id if params.owner_id else None,
-        Project.is_public.is_(params.is_public)
-        if params.is_public is not None
-        else None,
+        role,
     ]
 
 
 async def list_projects_page(
-    session: AsyncSession, response: Response, params: ProjectQuery, *conditions
+    session: AsyncSession,
+    response: Response,
+    params: ProjectQuery,
+    user: User,
+    *conditions,
 ):
-    query = where_all(select(Project), *conditions, *project_conditions(params))
+    query = where_all(select(Project), *conditions, *project_conditions(params, user))
     return await paginate(
         session, query, response, params, params.sort, PROJECT_COLUMNS, Project.id
     )
@@ -60,11 +73,13 @@ async def list_projects_page(
 async def list_projects(
     session: DBSession,
     response: Response,
-    user: OptionalUser,
+    user: CurrentUser,
     params: Annotated[ProjectQuery, Query()],
 ):
-    """Guests see public projects; logged-in users also see their private ones."""
-    return await list_projects_page(session, response, params, project_visible(user))
+    """Projects I own or joined (`role=owner|member` narrows the list)."""
+    return await list_projects_page(
+        session, response, params, user, project_visible(user)
+    )
 
 
 @router.post(
@@ -83,17 +98,26 @@ async def create_project(payload: ProjectCreate, user: CurrentUser, session: DBS
 
 
 @router.get("/{project_id}", response_model=ProjectDetail, responses=NOT_FOUND)
-async def get_project(project_id: ID, session: DBSession, user: OptionalUser):
+async def get_project(project_id: ID, session: DBSession, user: CurrentUser):
     project = await get_visible_project(session, project_id, user)
     owner = await session.get(User, project.owner_id)
     task_count = await session.scalar(
         select(func.count()).select_from(Task).where(Task.project_id == project_id)
+    )
+    member_count = await session.scalar(
+        select(func.count())
+        .select_from(ProjectMember)
+        .where(
+            ProjectMember.project_id == project_id, ProjectMember.status == ACCEPTED
+        )
     )
     return ProjectDetail.model_validate(
         {
             **ProjectOut.model_validate(project).model_dump(),
             "owner": owner,
             "task_count": task_count,
+            "member_count": member_count,
+            "role": "owner" if project.owner_id == user.id else "member",
         }
     )
 
@@ -116,8 +140,24 @@ async def update_project(
 ):
     project = await get_owned_project(session, project_id, user)
     data = payload.model_dump(exclude_unset=True)
-    if "owner_id" in data:
-        await ensure_exists(session, User, data["owner_id"], "Owner")
+    new_owner = data.get("owner_id")
+    if new_owner is not None and new_owner != user.id:
+        # Ownership can be handed over only to an accepted member; the previous
+        # owner stays in the project as a regular member.
+        membership = await session.scalar(
+            select(ProjectMember).where(
+                ProjectMember.project_id == project_id,
+                ProjectMember.user_id == new_owner,
+                ProjectMember.status == ACCEPTED,
+            )
+        )
+        if membership is None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "New owner must be an accepted member of the project",
+            )
+        membership.user_id = user.id
+        membership.invited_by_id = new_owner
     for field, value in data.items():
         setattr(project, field, value)
     await session.commit()
@@ -145,7 +185,7 @@ async def list_project_tasks(
     project_id: ID,
     session: DBSession,
     response: Response,
-    user: OptionalUser,
+    user: CurrentUser,
     params: Annotated[TaskQuery, Query()],
 ):
     await get_visible_project(session, project_id, user)
@@ -163,9 +203,9 @@ async def list_project_tasks(
 async def create_project_task(
     project_id: ID, payload: TaskCreate, user: CurrentUser, session: DBSession
 ):
-    await get_owned_project(session, project_id, user)
-    if payload.assignee_id is not None:
-        await ensure_exists(session, User, payload.assignee_id, "Assignee")
+    """Any project participant (owner or member) can add tasks."""
+    await get_visible_project(session, project_id, user)
+    await ensure_assignable(session, project_id, payload.assignee_id)
     tags = await resolve_tags(session, payload.tag_ids)
     task = Task(
         **payload.model_dump(exclude={"tag_ids"}), project_id=project_id, tags=tags

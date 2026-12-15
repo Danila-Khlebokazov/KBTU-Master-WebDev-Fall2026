@@ -5,12 +5,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db import DBSession, Tag, Task, User, commit_or_409, get_or_404, task_tags
-from dependencies import AUTH_RESPONSES, FORBIDDEN, CurrentUser, OptionalUser, forbid
+from dependencies import AUTH_RESPONSES, FORBIDDEN, CurrentUser, forbid
 from listing import list_tasks_page, paginate, search, where_all
 from permissions import task_visible
 from schemas import ID, TagCreate, TagOut, TagQuery, TagUpdate, TaskOut, TaskQuery
 
-router = APIRouter(prefix="/tags", tags=["tags"])
+router = APIRouter(prefix="/tags", tags=["tags"], responses=AUTH_RESPONSES)
 
 NOT_FOUND = {404: {"description": "Tag not found"}}
 CONFLICT = {409: {"description": "Tag with this name already exists"}}
@@ -51,19 +51,13 @@ async def ensure_unique_name(
 async def list_tags(
     session: DBSession,
     response: Response,
-    user: OptionalUser,
+    user: CurrentUser,
     params: Annotated[TagQuery, Query()],
 ):
-    if params.mine and user is None:
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            "Log in to filter your own tags",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
     query = where_all(
         select(Tag),
         search(params.q, Tag.name),
-        Tag.created_by_id == user.id if params.mine and user else None,
+        Tag.created_by_id == user.id if params.mine else None,
     )
     return await paginate(
         session, query, response, params, params.sort, TAG_COLUMNS, Tag.id
@@ -71,7 +65,7 @@ async def list_tags(
 
 
 @router.get("/{tag_id}", response_model=TagOut, responses=NOT_FOUND)
-async def get_tag(tag_id: ID, session: DBSession):
+async def get_tag(tag_id: ID, session: DBSession, user: CurrentUser):
     return await get_or_404(session, Tag, tag_id, "Tag")
 
 
@@ -85,7 +79,7 @@ async def list_tag_tasks(
     tag_id: ID,
     session: DBSession,
     response: Response,
-    user: OptionalUser,
+    user: CurrentUser,
     params: Annotated[TaskQuery, Query()],
 ):
     await get_or_404(session, Tag, tag_id, "Tag")

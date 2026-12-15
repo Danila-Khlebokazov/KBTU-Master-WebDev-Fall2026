@@ -18,4 +18,9 @@ export const meService = {
   projects: (params) => api(`/me/projects${toQuery(params)}`, { withTotal: true }),
   tasks: (params) => api(`/me/tasks${toQuery(params)}`, { withTotal: true }),
   stats: () => api("/me/stats"),
+
+  // Invitations to other people's projects
+  invitations: () => api("/me/invitations"),
+  acceptInvitation: (id) => api(`/me/invitations/${id}/accept`, { method: "POST" }),
+  declineInvitation: (id) => api(`/me/invitations/${id}/decline`, { method: "POST" }),
 };

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../AuthContext";
-import { TASK_STATUSES } from "../services";
+import { meService, TASK_STATUSES } from "../services";
 
 export function Spinner({ label = "Loading..." }) {
   return (
@@ -57,9 +57,54 @@ export function GuestRoute() {
   return <Outlet />;
 }
 
+// Number of invitations waiting for an answer; refreshed on every navigation
+// and whenever a page dispatches the "invitations-changed" event.
+function useInvitationCount(user) {
+  const location = useLocation();
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!user) {
+      setCount(0);
+      return undefined;
+    }
+    let alive = true;
+    const load = () =>
+      meService
+        .invitations()
+        .then((items) => alive && setCount(items.length))
+        .catch(() => {});
+    load();
+    window.addEventListener("invitations-changed", load);
+    return () => {
+      alive = false;
+      window.removeEventListener("invitations-changed", load);
+    };
+  }, [user, location.pathname]);
+  return count;
+}
+
+export const notifyInvitationsChanged = () => window.dispatchEvent(new Event("invitations-changed"));
+
+export function Avatar({ name = "?", size = "md" }) {
+  const initials = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join("");
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) % 360;
+  return (
+    <span className={`avatar avatar-${size}`} style={{ background: `hsl(${hash} 65% 55%)` }} title={name}>
+      {initials || "?"}
+    </span>
+  );
+}
+
 export function Layout() {
   const { user, logout, initializing } = useAuth();
   const [loggingOut, setLoggingOut] = useState(false);
+  const invitations = useInvitationCount(user);
   const onLogout = async () => {
     setLoggingOut(true);
     await logout();
@@ -68,38 +113,48 @@ export function Layout() {
   return (
     <>
       <header className="navbar">
-        <NavLink to="/" className="brand">
-          ✅ Task Tracker
-        </NavLink>
-        <nav>
-          <NavLink to="/" end>
-            Explore
+        <div className="navbar-inner">
+          <NavLink to={user ? "/dashboard" : "/"} className="brand">
+            <span className="brand-logo">✓</span> Task Tracker
           </NavLink>
-          <NavLink to="/tasks">Tasks</NavLink>
-          {user && <NavLink to="/dashboard">Dashboard</NavLink>}
-          {user && <NavLink to="/tags">Tags</NavLink>}
-        </nav>
-        <div className="nav-right">
-          {initializing ? null : user ? (
-            <>
-              <NavLink to="/profile">👤 {user.username}</NavLink>
-              <button type="button" className="btn btn-outline" disabled={loggingOut} onClick={onLogout}>
-                {loggingOut ? "Logging out..." : "Log out"}
-              </button>
-            </>
-          ) : (
-            <>
-              <NavLink to="/login">Log in</NavLink>
-              <NavLink to="/signup" className="btn">
-                Sign up
+          {user && (
+            <nav className="nav-links">
+              <NavLink to="/dashboard">Dashboard</NavLink>
+              <NavLink to="/projects">Projects</NavLink>
+              <NavLink to="/tasks">Tasks</NavLink>
+              <NavLink to="/tags">Tags</NavLink>
+              <NavLink to="/invitations">
+                Invitations {invitations > 0 && <span className="nav-count">{invitations}</span>}
               </NavLink>
-            </>
+            </nav>
           )}
+          <div className="nav-right">
+            {initializing ? null : user ? (
+              <>
+                <NavLink to="/profile" className="nav-user">
+                  <Avatar name={user.name} size="sm" /> <span>{user.username}</span>
+                </NavLink>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={loggingOut} onClick={onLogout}>
+                  {loggingOut ? "Logging out..." : "Log out"}
+                </button>
+              </>
+            ) : (
+              <>
+                <NavLink to="/login" className="btn btn-ghost btn-sm">
+                  Log in
+                </NavLink>
+                <NavLink to="/signup" className="btn btn-sm">
+                  Sign up
+                </NavLink>
+              </>
+            )}
+          </div>
         </div>
       </header>
       <main className="container">
         <Outlet />
       </main>
+      <footer className="footer small muted">Task Tracker · private team boards</footer>
     </>
   );
 }
@@ -108,11 +163,17 @@ export function StatusBadge({ status }) {
   return <span className={`status status-${status}`}>{TASK_STATUSES[status] ?? status}</span>;
 }
 
-export function PrivacyBadge({ isPublic }) {
-  return isPublic ? null : (
-    <span className="badge badge-private" title="Visible only to the owner and assignees">
-      🔒 private
-    </span>
+export function RoleBadge({ role }) {
+  return <span className={`badge badge-${role}`}>{role === "owner" ? "★ owner" : "member"}</span>;
+}
+
+export function EmptyState({ icon = "📭", title, children }) {
+  return (
+    <div className="empty-state">
+      <div className="empty-icon">{icon}</div>
+      <h3>{title}</h3>
+      {children && <div className="muted">{children}</div>}
+    </div>
   );
 }
 
@@ -190,21 +251,5 @@ export function ErrorBox({ error, onRetry }) {
         </button>
       )}
     </Alert>
-  );
-}
-
-export function GuestCta({ children }) {
-  return (
-    <div className="cta">
-      <span>{children}</span>
-      <span className="row">
-        <Link to="/signup" className="btn btn-sm">
-          Sign up free
-        </Link>
-        <Link to="/login" className="btn btn-outline btn-sm">
-          Log in
-        </Link>
-      </span>
-    </div>
   );
 }

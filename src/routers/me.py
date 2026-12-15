@@ -3,9 +3,10 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import func, select
 
-from db import DBSession, Profile, Project, Task, User, commit_or_409
+from db import DBSession, Profile, Project, ProjectMember, Task, User, commit_or_409
 from dependencies import AUTH_RESPONSES, CurrentUser
 from listing import list_tasks_page
+from permissions import ACCEPTED, PENDING
 from routers.auth import ensure_unique_identity
 from routers.projects import list_projects_page
 from schemas import (
@@ -88,7 +89,7 @@ async def update_me(payload: UserUpdate, user: CurrentUser, session: DBSession):
 
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_me(user: CurrentUser, session: DBSession):
-    """Delete own account (owned projects are deleted, assigned tasks unassigned)."""
+    """Delete own account (owned projects and memberships are deleted, assigned tasks unassigned)."""
     await session.delete(user)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -120,9 +121,9 @@ async def my_projects(
     response: Response,
     params: Annotated[ProjectQuery, Query()],
 ):
-    """Projects owned by me (public and private). Total in `X-Total-Count`."""
+    """Projects owned by me. Total in `X-Total-Count`."""
     return await list_projects_page(
-        session, response, params, Project.owner_id == user.id
+        session, response, params, user, Project.owner_id == user.id
     )
 
 
@@ -156,8 +157,21 @@ async def my_stats(user: CurrentUser, session: DBSession):
     due_soon = await session.scalar(
         open_tasks.where(Task.due_date.between(today, today + 7))
     )
+    memberships = dict(
+        (
+            await session.execute(
+                select(ProjectMember.status, func.count())
+                .where(ProjectMember.user_id == user.id)
+                .group_by(ProjectMember.status)
+            )
+        )
+        .tuples()
+        .all()
+    )
     return MyStats(
         owned_projects=owned,
+        member_projects=memberships.get(ACCEPTED, 0),
+        pending_invitations=memberships.get(PENDING, 0),
         assigned_tasks=StatusCounts(**dict(rows.tuples().all())),
         overdue_tasks=overdue,
         due_this_week=due_soon,

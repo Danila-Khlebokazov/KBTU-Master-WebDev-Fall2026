@@ -211,20 +211,16 @@ class TagOut(OutputModel):
 class ProjectCreate(InputModel):
     name: Name
     description: Description | None = None
-    is_public: bool = Field(
-        default=True,
-        description="Private projects are visible only to the owner and assignees",
-    )
 
 
 class ProjectUpdate(PatchModel):
-    non_nullable = ("name", "owner_id", "is_public")
+    non_nullable = ("name", "owner_id")
 
     name: Name | None = None
     description: Description | None = None
-    is_public: bool | None = None
     owner_id: ForeignId | None = Field(
-        default=None, description="Transfer ownership to another user"
+        default=None,
+        description="Transfer ownership to an accepted member of the project",
     )
 
 
@@ -232,7 +228,6 @@ class ProjectOut(OutputModel):
     id: int
     name: str
     description: str | None
-    is_public: bool
     owner_id: int
     created_at: datetime
 
@@ -240,6 +235,34 @@ class ProjectOut(OutputModel):
 class ProjectDetail(ProjectOut):
     owner: UserOut
     task_count: int
+    member_count: int = Field(description="Accepted members (owner not included)")
+    role: Literal["owner", "member"] = Field(description="Your role in the project")
+
+
+# Members & invitations
+class InvitationCreate(InputModel):
+    username: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, to_lower=True, min_length=1, max_length=50
+        ),
+    ] = Field(description="Username of the person to invite")
+
+
+class InvitationOut(OutputModel):
+    id: int
+    status: Literal["pending", "accepted"]
+    project: "ProjectBrief"
+    user: UserOut = Field(description="Invited user")
+    invited_by: UserOut | None
+    created_at: datetime
+    responded_at: datetime | None
+
+
+class MemberOut(BaseModel):
+    user: UserOut
+    role: Literal["owner", "member"]
+    joined_at: datetime
 
 
 # Tasks
@@ -269,7 +292,6 @@ class TaskUpdate(PatchModel):
 class ProjectBrief(OutputModel):
     id: int
     name: str
-    is_public: bool
 
 
 class TaskOut(OutputModel):
@@ -296,6 +318,8 @@ class StatusCounts(BaseModel):
 
 class MyStats(BaseModel):
     owned_projects: int
+    member_projects: int = Field(description="Projects I joined via invitation")
+    pending_invitations: int
     assigned_tasks: StatusCounts
     overdue_tasks: int = Field(description="Assigned, not done, due date in the past")
     due_this_week: int = Field(description="Assigned, not done, due in the next 7 days")
@@ -333,7 +357,9 @@ TAG_SORTS = sort_values("id", "name", "created_at")
 class ProjectQuery(ListQuery):
     q: SearchText
     owner_id: ForeignId | None = None
-    is_public: bool | None = Field(default=None, description="Filter by visibility")
+    role: Literal["owner", "member"] | None = Field(
+        default=None, description="owner = projects I own, member = projects I joined"
+    )
     sort: Literal[PROJECT_SORTS] = "id"  # type: ignore[valid-type]
 
 
@@ -376,3 +402,6 @@ class TagQuery(ListQuery):
         default=None, description="true = only tags created by the current user"
     )
     sort: Literal[TAG_SORTS] = "name"  # type: ignore[valid-type]
+
+
+InvitationOut.model_rebuild()

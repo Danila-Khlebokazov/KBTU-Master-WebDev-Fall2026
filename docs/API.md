@@ -4,8 +4,11 @@ Base URL: `http://localhost:8000` (directly) or `http://localhost:3000/api` (thr
 All bodies are JSON. Interactive OpenAPI docs: **`/docs`** (Swagger UI, click *Authorize* and paste an access token)
 and **`/redoc`**; raw schema at `/openapi.json`.
 
-Legend: 🔓 public (guest allowed) · 👤 optional auth (result depends on who asks) · 🔒 requires
+Legend: 🔓 no token needed (only health + sign up / log in / refresh) · 🔒 requires
 `Authorization: Bearer <access_token>`.
+
+**There is no public content.** Every project is private: it is visible only to its owner and to users who accepted an
+invitation to it. Guests can only register and log in.
 
 ## Contents
 
@@ -14,7 +17,7 @@ Legend: 🔓 public (guest allowed) · 👤 optional auth (result depends on who
 3. [List endpoints: filtering, search, sorting, pagination](#list-endpoints-filtering-search-sorting-pagination)
 4. [Errors](#errors)
 5. [Validation rules](#validation-rules)
-6. [Endpoints](#endpoints) — [auth](#auth) · [me](#current-user-me) · [users](#users) · [projects](#projects) · [tasks](#tasks) · [tags](#tags)
+6. [Endpoints](#endpoints) — [auth](#auth) · [me](#current-user-me) · [users](#users) · [projects](#projects) · [members & invitations](#members--invitations) · [tasks](#tasks) · [tags](#tags)
 7. [Data objects](#data-objects)
 
 ---
@@ -34,7 +37,6 @@ JWT claims: `sub` (user id), `type` (`access` / `refresh`), `ver` (user's `token
 Logout and password change increment `token_version`, so every token issued before becomes invalid (`401`).
 
 A missing, malformed, expired or revoked token → `401` with header `WWW-Authenticate: Bearer`.
-On 👤 endpoints a *missing* token means "guest", but an *invalid* token is still `401` (so clients can refresh).
 
 The JWT secret, database credentials etc. come from environment variables (`.env`, never committed — see `.env.example`).
 There are no demo accounts: seeded content belongs to locked accounts that nobody can log in to, and every user
@@ -42,23 +44,38 @@ registers through `/auth/signup`.
 
 ## Permissions and visibility
 
-| Resource       | Read                                                                                          | Create         | Update / delete                                            |
-|----------------|-----------------------------------------------------------------------------------------------|----------------|------------------------------------------------------------|
-| Project        | public projects: everyone; **private** projects: owner + users assigned to one of its tasks    | any user 🔒    | owner only (`403` otherwise)                               |
-| Task           | same as its project                                                                           | project owner  | edit: project owner or the assignee; delete: project owner |
-| Tag            | everyone                                                                                      | any user 🔒    | only the creator; seeded (built-in) tags are read-only     |
-| User / profile | everyone (email is only visible to the user themselves via `/me`)                             | `/auth/signup` | only yourself via `/me`                                    |
+A **participant** of a project is its owner or a user with an *accepted* invitation (member).
 
-Hidden (private) projects and their tasks answer **`404`** rather than `403`, so their existence is not leaked.
+| Resource            | Read                                                         | Create                       | Update / delete                                                     |
+|---------------------|--------------------------------------------------------------|------------------------------|---------------------------------------------------------------------|
+| Project             | participants                                                 | any user 🔒                  | owner only (`403` for members)                                      |
+| Members             | participants (`GET /projects/{id}/members`)                  | owner invites by username    | owner removes members; a member can leave; the owner cannot leave   |
+| Invitation          | owner (project side), invited user (`/me/invitations`)       | project owner                | owner cancels; invited user accepts or declines                     |
+| Task                | participants                                                 | participants                 | edit / move / (re)assign: participants; delete: owner               |
+| Tag                 | any logged-in user                                           | any user 🔒                  | only the creator; seeded (built-in) tags are read-only              |
+| User / profile      | any logged-in user (email only via `/me`)                    | `/auth/signup`               | only yourself via `/me`                                             |
+
+Tasks can be assigned only to participants of the project (`422` otherwise). When a member leaves or is removed, their
+tasks in that project become unassigned. Projects you do not participate in answer **`404`** rather than `403`, so their
+existence is not leaked.
+
+**Invitation flow**
+
+1. Owner: `POST /projects/{id}/invitations` `{ "username": "jane" }` → `201` invitation with `status: "pending"`.
+2. Jane: `GET /me/invitations` → sees it; `POST /me/invitations/{invitation_id}/accept` → `status: "accepted"`, the
+   project now appears in her `GET /projects` and she can work on its tasks
+   (or `POST /me/invitations/{invitation_id}/decline` → `204`, invitation removed, may be re-sent later).
+3. Owner: `GET /projects/{id}/invitations` (pending), `DELETE /projects/{id}/invitations/{invitation_id}` (withdraw),
+   `DELETE /projects/{id}/members/{user_id}` (remove member). A member leaves with their own `user_id`.
 
 **Guest vs. authenticated user**
 
-| Guest                                                        | Logged-in user                                                                          |
-|--------------------------------------------------------------|-----------------------------------------------------------------------------------------|
-| Browse/search public projects, boards and tasks (read-only)  | Everything a guest can, plus private projects they own or are assigned in               |
-| —                                                            | Dashboard (`/me/stats`), own projects (CRUD, public/private), tasks (CRUD, assign, move) |
-| —                                                            | Create tags, edit/delete own tags, filter "my tags" and "assigned to me"                |
-| —                                                            | Account: profile (1:1) CRUD, change username/email/password, logout, delete account     |
+| Guest                                         | Logged-in user                                                                                  |
+|-----------------------------------------------|-------------------------------------------------------------------------------------------------|
+| Landing page, sign up, log in                 | Dashboard (`/me/stats`), own projects (CRUD), projects joined by invitation                      |
+| Every data endpoint answers `401`             | Invite teammates, accept / decline invitations, manage members                                   |
+| —                                             | Tasks (CRUD, assign to members, move between own projects), search & filters                     |
+| —                                             | Tags (create, edit/delete own), account: profile (1:1) CRUD, username/email/password, logout     |
 
 ## List endpoints: filtering, search, sorting, pagination
 
@@ -76,10 +93,10 @@ Ties are always broken by `id`, so pages are stable. Unknown `sort` values or in
 
 | Endpoint(s)                                                                                  | Filters                                                                                                                                     | `sort` fields                                                         |
 |----------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------|
-| `GET /projects`, `/me/projects`, `/users/{id}/projects`                                      | `q` (name, description), `owner_id`, `is_public`                                                                                            | `id`, `name`, `created_at`                                            |
+| `GET /projects`, `/me/projects`, `/users/{id}/projects`                                      | `q` (name, description), `owner_id`, `role` (`owner` / `member`)                                                                            | `id`, `name`, `created_at`                                            |
 | `GET /tasks`, `/projects/{id}/tasks`, `/me/tasks`, `/users/{id}/tasks`, `/tags/{id}/tasks`   | `q` (title, description), `status`, `priority`, `min_priority`, `project_id`, `assignee_id`, `unassigned`, `tag_id`, `due_from`, `due_to`, `overdue` | `id`, `title`, `status`, `priority`, `due_date`, `created_at`, `updated_at` |
 | `GET /users`                                                                                 | `q` (username, name)                                                                                                                        | `id`, `username`, `name`, `created_at`                                |
-| `GET /tags`                                                                                  | `q` (name), `mine=true` (🔒 own tags only)                                                                                                   | `id`, `name`, `created_at` (default `name`)                           |
+| `GET /tags`                                                                                  | `q` (name), `mine=true` (own tags only)                                                                                                     | `id`, `name`, `created_at` (default `name`)                           |
 
 Task filter details: `min_priority=4` → priority 4 or 5; `unassigned=true` → no assignee (cannot be combined with
 `assignee_id`); `due_from` / `due_to` → inclusive `YYYY-MM-DD` range (`due_from <= due_to`); `overdue=true` → due date
@@ -99,12 +116,12 @@ All errors are JSON with a `detail` field.
 
 | Status | When                                                                                     | Example body                                                                     |
 |--------|------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------|
-| `400`  | Wrong current password on password change                                                | `{"detail": "Current password is incorrect"}`                                    |
+| `400`  | Wrong current password on password change; the owner tries to leave own project          | `{"detail": "Current password is incorrect"}`                                    |
 | `401`  | Missing / invalid / expired / revoked token; wrong login credentials                     | `{"detail": "Not authenticated"}`                                                |
 | `403`  | Authenticated, but not allowed (not the owner / creator, built-in tag)                   | `{"detail": "Only the project owner can do this"}`                               |
-| `404`  | Resource does not exist **or is private and not visible to you**                         | `{"detail": "Project 42 not found"}`                                             |
-| `409`  | Username / email / tag name already taken; profile already exists                        | `{"detail": "User with this username already exists"}`                           |
-| `422`  | Body / path / query validation failed, unknown body fields, referenced id does not exist | `{"detail": [{"loc": ["query", "sort"], "msg": "Input should be 'id', ..."}]}`   |
+| `404`  | Resource does not exist **or you are not a participant of the project**                  | `{"detail": "Project 42 not found"}`                                             |
+| `409`  | Username / email / tag name taken; profile exists; user already invited / member         | `{"detail": "User with this username already exists"}`                           |
+| `422`  | Validation failed, unknown fields, referenced id / username does not exist, non-member assignee | `{"detail": [{"loc": ["query", "sort"], "msg": "Input should be 'id', ..."}]}`   |
 | `500`  | Unexpected server error (internals are never leaked)                                     | `{"detail": "Internal Server Error"}`                                            |
 
 ## Validation rules
@@ -119,7 +136,7 @@ All errors are JSON with a `detail` field.
 
 ## Endpoints
 
-43 endpoints (42 + health check).
+51 endpoints (50 + health check). All except 0–3 require a token.
 
 | #  | Method | URL                    | Auth | Description                                                                   | Success |
 |----|--------|------------------------|------|-------------------------------------------------------------------------------|---------|
@@ -131,41 +148,49 @@ All errors are JSON with a `detail` field.
 | 5  | GET    | `/me`                  | 🔒   | Current user (+ email, profile)                                               | 200     |
 | 6  | PUT    | `/me`                  | 🔒   | Replace username, email, name                                                 | 200     |
 | 7  | PATCH  | `/me`                  | 🔒   | Update username / email / name                                                | 200     |
-| 8  | DELETE | `/me`                  | 🔒   | Delete own account (own projects deleted, tasks unassigned)                   | 204     |
+| 8  | DELETE | `/me`                  | 🔒   | Delete own account (own projects + memberships deleted, tasks unassigned)     | 204     |
 | 9  | PUT    | `/me/password`         | 🔒   | Change password (revokes old tokens, returns a new pair)                      | 200     |
-| 10 | GET    | `/me/stats`            | 🔒   | Dashboard: owned projects, my tasks by status, overdue, due this week         | 200     |
-| 11 | GET    | `/me/projects`         | 🔒   | My projects (public + private), project list params                           | 200     |
+| 10 | GET    | `/me/stats`            | 🔒   | Dashboard: owned/joined projects, invitations, my tasks by status, overdue    | 200     |
+| 11 | GET    | `/me/projects`         | 🔒   | Projects I own, project list params                                           | 200     |
 | 12 | GET    | `/me/tasks`            | 🔒   | Tasks assigned to me, task list params                                        | 200     |
 | 13 | GET    | `/me/profile`          | 🔒   | My profile                                                                    | 200     |
 | 14 | POST   | `/me/profile`          | 🔒   | Create my profile                                                             | 201     |
 | 15 | PUT    | `/me/profile`          | 🔒   | Replace my profile                                                            | 200     |
 | 16 | PATCH  | `/me/profile`          | 🔒   | Update my profile                                                             | 200     |
 | 17 | DELETE | `/me/profile`          | 🔒   | Delete my profile                                                             | 204     |
-| 18 | GET    | `/users`               | 🔓   | List / search users                                                           | 200     |
-| 19 | GET    | `/users/{id}`          | 🔓   | Get user                                                                      | 200     |
-| 20 | GET    | `/users/{id}/profile`  | 🔓   | User's profile                                                                | 200     |
-| 21 | GET    | `/users/{id}/projects` | 👤   | Visible projects owned by the user                                            | 200     |
-| 22 | GET    | `/users/{id}/tasks`    | 👤   | Visible tasks assigned to the user                                            | 200     |
-| 23 | GET    | `/projects`            | 👤   | List / search visible projects                                                | 200     |
+| 18 | GET    | `/users`               | 🔒   | List / search users (people to invite)                                        | 200     |
+| 19 | GET    | `/users/{id}`          | 🔒   | Get user                                                                      | 200     |
+| 20 | GET    | `/users/{id}/profile`  | 🔒   | User's profile                                                                | 200     |
+| 21 | GET    | `/users/{id}/projects` | 🔒   | Projects owned by the user that I participate in                              | 200     |
+| 22 | GET    | `/users/{id}/tasks`    | 🔒   | Tasks assigned to the user in my projects                                     | 200     |
+| 23 | GET    | `/projects`            | 🔒   | Projects I own or joined (`role=owner|member`)                                | 200     |
 | 24 | POST   | `/projects`            | 🔒   | Create project (owner = me)                                                   | 201     |
-| 25 | GET    | `/projects/{id}`       | 👤   | Project with owner and task count                                             | 200     |
+| 25 | GET    | `/projects/{id}`       | 🔒   | Project with owner, task/member count and my role                            | 200     |
 | 26 | PUT    | `/projects/{id}`       | 🔒   | Replace project (owner)                                                       | 200     |
-| 27 | PATCH  | `/projects/{id}`       | 🔒   | Update project, toggle `is_public`, transfer ownership (owner)                | 200     |
+| 27 | PATCH  | `/projects/{id}`       | 🔒   | Update project, transfer ownership to a member (owner)                        | 200     |
 | 28 | DELETE | `/projects/{id}`       | 🔒   | Delete project and its tasks (owner)                                          | 204     |
-| 29 | GET    | `/projects/{id}/tasks` | 👤   | Tasks of a project, task list params                                          | 200     |
-| 30 | POST   | `/projects/{id}/tasks` | 🔒   | Create task in project (owner)                                                | 201     |
-| 31 | GET    | `/tasks`               | 👤   | Search all visible tasks, task list params                                    | 200     |
-| 32 | GET    | `/tasks/{id}`          | 👤   | Get task                                                                      | 200     |
-| 33 | PUT    | `/tasks/{id}`          | 🔒   | Replace task (project owner or assignee)                                      | 200     |
-| 34 | PATCH  | `/tasks/{id}`          | 🔒   | Update task: status, assignee, tags, move to another own project              | 200     |
+| 29 | GET    | `/projects/{id}/tasks` | 🔒   | Tasks of a project, task list params                                          | 200     |
+| 30 | POST   | `/projects/{id}/tasks` | 🔒   | Create task in project (participants)                                         | 201     |
+| 31 | GET    | `/tasks`               | 🔒   | Search tasks of all my projects, task list params                             | 200     |
+| 32 | GET    | `/tasks/{id}`          | 🔒   | Get task                                                                      | 200     |
+| 33 | PUT    | `/tasks/{id}`          | 🔒   | Replace task (participants)                                                   | 200     |
+| 34 | PATCH  | `/tasks/{id}`          | 🔒   | Update task: status, assignee, tags, move to another of my projects           | 200     |
 | 35 | DELETE | `/tasks/{id}`          | 🔒   | Delete task (project owner)                                                   | 204     |
-| 36 | GET    | `/tags`                | 🔓   | List / search tags (`mine=true` needs auth)                                   | 200     |
+| 36 | GET    | `/tags`                | 🔒   | List / search tags (`mine=true` = my tags)                                    | 200     |
 | 37 | POST   | `/tags`                | 🔒   | Create tag (creator = me)                                                     | 201     |
-| 38 | GET    | `/tags/{id}`           | 🔓   | Get tag                                                                       | 200     |
+| 38 | GET    | `/tags/{id}`           | 🔒   | Get tag                                                                       | 200     |
 | 39 | PUT    | `/tags/{id}`           | 🔒   | Replace tag (creator)                                                         | 200     |
 | 40 | PATCH  | `/tags/{id}`           | 🔒   | Update tag (creator)                                                          | 200     |
 | 41 | DELETE | `/tags/{id}`           | 🔒   | Delete tag; it is removed from all tasks (creator)                            | 204     |
-| 42 | GET    | `/tags/{id}/tasks`     | 👤   | Visible tasks with this tag, task list params                                 | 200     |
+| 42 | GET    | `/tags/{id}/tasks`     | 🔒   | Tasks with this tag in my projects, task list params                          | 200     |
+| 43 | GET    | `/projects/{id}/members`                     | 🔒 | Owner + accepted members (participants)                   | 200 |
+| 44 | DELETE | `/projects/{id}/members/{user_id}`           | 🔒 | Remove member (owner) or leave (own id)                   | 204 |
+| 45 | GET    | `/projects/{id}/invitations`                 | 🔒 | Pending invitations of the project (owner)                | 200 |
+| 46 | POST   | `/projects/{id}/invitations`                 | 🔒 | Invite a user by username (owner)                         | 201 |
+| 47 | DELETE | `/projects/{id}/invitations/{invitation_id}` | 🔒 | Withdraw a pending invitation (owner)                     | 204 |
+| 48 | GET    | `/me/invitations`                            | 🔒 | Invitations waiting for my answer                         | 200 |
+| 49 | POST   | `/me/invitations/{invitation_id}/accept`     | 🔒 | Accept → become a member                                  | 200 |
+| 50 | POST   | `/me/invitations/{invitation_id}/decline`    | 🔒 | Decline → invitation removed                              | 204 |
 
 ### Auth
 
@@ -199,9 +224,11 @@ No body. `204`. All previously issued tokens of the user now return `401`.
 - `DELETE /me` → `204`.
 - `GET /me/stats` →
   ```json
-  { "owned_projects": 3, "assigned_tasks": { "todo": 4, "in_progress": 2, "done": 7 }, "overdue_tasks": 1, "due_this_week": 2 }
+  { "owned_projects": 3, "member_projects": 2, "pending_invitations": 1,
+    "assigned_tasks": { "todo": 4, "in_progress": 2, "done": 7 }, "overdue_tasks": 1, "due_this_week": 2 }
   ```
-- `GET /me/projects?q=&is_public=&sort=&limit=&offset=` → `ProjectOut[]`.
+- `GET /me/projects?q=&sort=&limit=&offset=` → `ProjectOut[]` (projects I own).
+- `GET /me/invitations` → `Invitation[]`; `POST /me/invitations/{id}/accept` → `Invitation`; `POST /me/invitations/{id}/decline` → `204`.
 - `GET /me/tasks?status=&...` → `TaskOut[]` (all task filters).
 - Profile (one-to-one): `GET | POST | PUT | PATCH | DELETE /me/profile`, body
   `{ "bio": "...", "job_title": "...", "location": "...", "website": "https://..." }` (all optional).
@@ -209,25 +236,37 @@ No body. `204`. All previously issued tokens of the user now return `401`.
 
 ### Users
 
-- `GET /users?q=kim&sort=-name&limit=20&offset=0` → `User[]`.
+- `GET /users?q=kim&sort=-name&limit=20&offset=0` → `User[]` (used to find people to invite).
 - `GET /users/{id}` → `User`; `GET /users/{id}/profile` → `Profile` (`404` if none).
-- `GET /users/{id}/projects` (project params), `GET /users/{id}/tasks` (task params) — only what the caller may see.
+- `GET /users/{id}/projects` (project params), `GET /users/{id}/tasks` (task params) — only inside projects you participate in.
 
 ### Projects
 
-- `GET /projects?q=redesign&owner_id=3&is_public=true&sort=-created_at&limit=9&offset=0`
-- `POST /projects` `{ "name": "Mobile app", "description": "optional", "is_public": false }` → `201 ProjectOut`.
-- `GET /projects/{id}` → `ProjectDetail` (`404` if missing, or private and not visible).
-- `PUT /projects/{id}` (`name`, `description`, `is_public`), `PATCH /projects/{id}` (any of `name`, `description`,
-  `is_public`, `owner_id` – transfer ownership) → `ProjectOut`; `403` if not the owner.
+- `GET /projects?q=redesign&role=member&sort=-created_at&limit=9&offset=0`
+- `POST /projects` `{ "name": "Mobile app", "description": "optional" }` → `201 ProjectOut`.
+- `GET /projects/{id}` → `ProjectDetail` (`404` if missing or you are not a participant).
+- `PUT /projects/{id}` (`name`, `description`), `PATCH /projects/{id}` (any of `name`, `description`,
+  `owner_id` – transfer ownership to an accepted member; the old owner becomes a member) → `ProjectOut`; `403` if not the owner.
 - `DELETE /projects/{id}` → `204` (its tasks are deleted too).
 - `GET /projects/{id}/tasks?status=todo&assignee_id=5&sort=-priority` → `TaskOut[]`.
-- `POST /projects/{id}/tasks` (owner):
+- `POST /projects/{id}/tasks` (any participant):
   ```json
   { "title": "Write README", "description": null, "status": "todo", "priority": 4,
     "due_date": "2026-12-20", "assignee_id": 5, "tag_ids": [1, 3] }
   ```
-  Only `title` is required. Assigning a user to a task of a private project gives them read access to that project.
+  Only `title` is required. `assignee_id` must be the owner or an accepted member (`422` otherwise).
+
+### Members & invitations
+
+- `GET /projects/{id}/members` → `Member[]` (owner first): `{ "user": User, "role": "owner" | "member", "joined_at": "..." }`.
+- `DELETE /projects/{id}/members/{user_id}` → `204`. Owner removes anyone; a member may remove only themselves (leave);
+  `400` for the owner, `403` member removing someone else, `404` not a member. Their tasks become unassigned.
+- `GET /projects/{id}/invitations` → pending `Invitation[]` (owner).
+- `POST /projects/{id}/invitations` `{ "username": "jane" }` → `201 Invitation`. `403` not owner, `409` already
+  member/invited, `422` unknown username or yourself.
+- `DELETE /projects/{id}/invitations/{invitation_id}` → `204` (owner; `404` if not pending).
+- `GET /me/invitations`, `POST /me/invitations/{id}/accept` (`200 Invitation`, status `accepted`),
+  `POST /me/invitations/{id}/decline` (`204`). `404` if the invitation is not yours or already answered.
 
 ### Tasks
 
@@ -235,7 +274,7 @@ No body. `204`. All previously issued tokens of the user now return `401`.
 - `GET /tasks/{id}` → `TaskOut`.
 - `PUT /tasks/{id}` — same body as create (the project stays the same).
 - `PATCH /tasks/{id}` — any of `title`, `description`, `status`, `priority`, `due_date`, `assignee_id` (nullable),
-  `tag_ids`, `project_id` (moving requires owning both projects). Allowed for the project owner and the assignee.
+  `tag_ids`, `project_id` (moving requires participating in both projects). Allowed for every participant.
 - `DELETE /tasks/{id}` → `204` (project owner only).
 
 ### Tags
@@ -257,16 +296,27 @@ User + `"email": "john@example.com"`, `"profile": Profile | null`.
 `{ "user_id": 1, "bio": null, "job_title": "Developer", "location": "Almaty", "website": null, "updated_at": "..." }`
 
 #### ProjectOut
-`{ "id": 7, "name": "Mobile app", "description": null, "is_public": true, "owner_id": 1, "created_at": "..." }`
+`{ "id": 7, "name": "Mobile app", "description": null, "owner_id": 1, "created_at": "..." }`
 
-`ProjectDetail` = ProjectOut + `"owner": User`, `"task_count": 12`.
+`ProjectDetail` = ProjectOut + `"owner": User`, `"task_count": 12`, `"member_count": 2`, `"role": "owner" | "member"`.
+
+#### Invitation
+```json
+{
+  "id": 3, "status": "pending",
+  "project": { "id": 7, "name": "Mobile app" },
+  "user": { "id": 5, "username": "jane", "name": "Jane", "created_at": "..." },
+  "invited_by": { "id": 1, "username": "john.doe", "name": "John Doe", "created_at": "..." },
+  "created_at": "...", "responded_at": null
+}
+```
 
 #### TaskOut
 ```json
 {
   "id": 42, "title": "Write README", "description": null, "status": "in_progress", "priority": 4,
   "due_date": "2026-12-20", "project_id": 7, "assignee_id": 5,
-  "project": { "id": 7, "name": "Mobile app", "is_public": true },
+  "project": { "id": 7, "name": "Mobile app" },
   "assignee": { "id": 5, "username": "jane", "name": "Jane", "created_at": "..." },
   "tags": [ { "id": 1, "name": "backend", "color": "#3b82f6", "created_by_id": null, "created_at": "..." } ],
   "created_at": "...", "updated_at": "..."
