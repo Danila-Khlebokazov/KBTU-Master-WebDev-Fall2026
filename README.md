@@ -28,7 +28,7 @@ global **task search** with filters.
 | Frontend view / create / edit / delete | Projects, tasks, tags, invitations, members, profile, account |
 | API services separated from UI components | [frontend/src/services/](frontend/src/services) — pages never call `fetch` |
 | Routes & query params survive reload | All filters/sort/page live in the URL (`useUrlState`), session restored from stored tokens, nginx SPA fallback |
-| API docs + complete Postman collection | [docs/API.md](docs/API.md), Swagger `/docs`, [postman/](postman/TaskTracker.postman_collection.json) (164 requests / 251 tests, full flow incl. invitations) |
+| API docs + complete Postman collection | [docs/API.md](docs/API.md), Swagger `/docs`, [postman/](postman/TaskTracker.postman_collection.json) (77 requests, all 51 endpoints) |
 | Docker | `docker compose up --build` – db, backend, frontend |
 | No secrets / no demo credentials | `.env` is git-ignored (template: [.env.example](.env.example)); seeded accounts are locked |
 
@@ -73,11 +73,11 @@ Lint/format the backend: `uv run ruff check src alembic && uv run ruff format sr
 
 ### Postman
 
-[postman/TaskTracker.postman_collection.json](postman/TaskTracker.postman_collection.json) – **164 requests / 251 tests**
-covering every endpoint, query parameters (filter/search/sort/pagination + `X-Total-Count`), permissions (guest → 401,
-non-member → 404, member vs. owner → 403, tag creator rules), the invitation flow (invite → accept / decline / cancel →
-leave) and error cases (401, 403, 404, 409, 422), plus the full auth flow
-(signup → login → refresh → change password → old token revoked → logout → tokens revoked → login again → delete account).
+[postman/TaskTracker.postman_collection.json](postman/TaskTracker.postman_collection.json) – **77 requests / 90 tests**, every one of the 51 endpoints at least once. Folders follow a real scenario:
+auth → me & profile → users → tags → projects → invitations & members → tasks → leave project → password & logout →
+cleanup. Each request has a short description; there is one example for every error code (400, 401, 403, 404, 409, 422).
+Run the whole collection with the Collection Runner (or `npx newman run postman/TaskTracker.postman_collection.json`);
+`runId` is generated automatically, so it can be re-run many times.
 
 - Collection-level auth is Bearer `{{accessToken}}`; **Login** stores tokens in collection variables automatically.
 - Requests are chained – run the whole collection top to bottom (Collection Runner) or:

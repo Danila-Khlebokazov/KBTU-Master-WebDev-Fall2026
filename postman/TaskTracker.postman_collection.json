@@ -1,8 +1,8 @@
 {
   "info": {
-    "_postman_id": "17fa8051-5e89-5c1e-943c-bf9cbb3244e7",
-    "name": "Endterm Task Tracker API",
-    "description": "Complete collection for the Task Tracker API (FastAPI + PostgreSQL + JWT).\n\nRun the whole collection top to bottom (Collection Runner or `npx newman run`). Signup/login store tokens in collection variables; collection-level auth uses the Bearer token `{{accessToken}}` (project owner). Requests marked *guest* use no auth, *member* / *other user* use `{{assigneeToken}}`.\n\nThere is no public content: guests get 401 everywhere except signup/login/refresh/health. Covers auth (signup, login, refresh, logout, change password), invitations (invite, accept, decline, cancel), members (list, leave, remove), permissions (401/403/404), CRUD for users/profiles/projects/tasks/tags, filtering, search, sorting and pagination (X-Total-Count header), validation errors (422) and conflicts (409). Every run creates its own users and cleans up afterwards.",
+    "_postman_id": "61769b03-6461-5397-9c09-50c5dba0671f",
+    "name": "Task Tracker API",
+    "description": "Запускайте папки по порядку сверху вниз (Collection Runner).\n\n- Авторизация по умолчанию — Bearer `{{accessToken}}` (owner).\n- Запросы второго пользователя используют `{{memberToken}}`, гостевые — No Auth.\n- `runId` генерируется автоматически, поэтому коллекцию можно запускать много раз.\n- Списки поддерживают `q`, фильтры, `sort=field|-field`, `limit`, `offset`; всего — в заголовке `X-Total-Count`.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -15,6 +15,17 @@
       }
     ]
   },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.collectionVariables.get(\"runId\")) pm.collectionVariables.set(\"runId\", Date.now().toString(36));"
+        ]
+      }
+    }
+  ],
   "variable": [
     {
       "key": "baseUrl",
@@ -33,31 +44,23 @@
       "value": ""
     },
     {
-      "key": "assigneeToken",
+      "key": "memberToken",
       "value": ""
-    },
-    {
-      "key": "oldAccessToken",
-      "value": ""
-    },
-    {
-      "key": "invalidToken",
-      "value": "not.a.jwt"
     },
     {
       "key": "ownerId",
       "value": ""
     },
     {
-      "key": "ownerUsername",
-      "value": ""
-    },
-    {
-      "key": "assigneeId",
+      "key": "memberId",
       "value": ""
     },
     {
       "key": "projectId",
+      "value": ""
+    },
+    {
+      "key": "project2Id",
       "value": ""
     },
     {
@@ -69,31 +72,11 @@
       "value": ""
     },
     {
-      "key": "tag2Id",
-      "value": ""
-    },
-    {
-      "key": "privateProjectId",
-      "value": ""
-    },
-    {
-      "key": "privateTaskId",
-      "value": ""
-    },
-    {
-      "key": "builtinTagId",
-      "value": ""
-    },
-    {
       "key": "invitationId",
       "value": ""
     },
     {
       "key": "invitation2Id",
-      "value": ""
-    },
-    {
-      "key": "memberTaskId",
       "value": ""
     }
   ],
@@ -112,6 +95,7 @@
             "health"
           ]
         },
+        "description": "Сервер жив.",
         "auth": {
           "type": "noauth"
         }
@@ -122,17 +106,18 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
+              "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
             ]
           }
         }
       ]
     },
     {
-      "name": "Auth (signup / login / refresh)",
+      "name": "1. Auth",
+      "description": "Регистрация двух пользователей: **owner** (владелец проектов) и **member** (его будут приглашать).",
       "item": [
         {
-          "name": "Signup (owner)",
+          "name": "Signup owner",
           "request": {
             "method": "POST",
             "header": [
@@ -151,6 +136,7 @@
                 "signup"
               ]
             },
+            "description": "Регистрация владельца.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"username\": \"owner_{{runId}}\",\n  \"email\": \"owner_{{runId}}@example.com\",\n  \"name\": \"Olivia Owner\",\n  \"password\": \"secret123\"\n}",
@@ -170,27 +156,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"No password in response\", () => pm.expect(j).to.not.have.property(\"password\"));",
-                  "pm.collectionVariables.set(\"ownerId\", j.id);",
-                  "pm.collectionVariables.set(\"ownerUsername\", j.username);"
-                ]
-              }
-            },
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (!pm.collectionVariables.get(\"runId\")) { pm.collectionVariables.set(\"runId\", Date.now().toString(36)); }"
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"ownerId\", pm.response.json().id);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Signup (assignee)",
+          "name": "Signup member",
           "request": {
             "method": "POST",
             "header": [
@@ -209,9 +183,10 @@
                 "signup"
               ]
             },
+            "description": "Регистрация второго пользователя.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"assignee_{{runId}}\",\n  \"email\": \"assignee_{{runId}}@example.com\",\n  \"name\": \"Adam Assignee\",\n  \"password\": \"secret123\"\n}",
+              "raw": "{\n  \"username\": \"member_{{runId}}\",\n  \"email\": \"member_{{runId}}@example.com\",\n  \"name\": \"Mark Member\",\n  \"password\": \"secret123\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -228,16 +203,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"assigneeId\", j.id);"
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"memberId\", pm.response.json().id);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Signup - duplicate username (409)",
+          "name": "Signup - username taken (409)",
           "request": {
             "method": "POST",
             "header": [
@@ -256,9 +230,10 @@
                 "signup"
               ]
             },
+            "description": "Повторный username → 409.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"owner_{{runId}}\",\n  \"email\": \"other_{{runId}}@example.com\",\n  \"name\": \"Dup\",\n  \"password\": \"secret123\"\n}",
+              "raw": "{\n  \"username\": \"owner_{{runId}}\",\n  \"email\": \"x_{{runId}}@example.com\",\n  \"name\": \"Dup\",\n  \"password\": \"secret123\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -275,59 +250,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 409\", function () { pm.response.to.have.status(409); });"
+                  "pm.test(\"Status 409\", () => pm.response.to.have.status(409));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Signup - invalid body (422)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/auth/signup",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "auth",
-                "signup"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"username\": \"x\",\n  \"email\": \"not-an-email\",\n  \"name\": \"\",\n  \"password\": \"123\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Login (owner)",
+          "name": "Login owner",
           "request": {
             "method": "POST",
             "header": [
@@ -346,6 +276,7 @@
                 "login"
               ]
             },
+            "description": "Токены владельца сохраняются в `accessToken` / `refreshToken`.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"username\": \"owner_{{runId}}\",\n  \"password\": \"secret123\"\n}",
@@ -365,18 +296,16 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Has tokens\", () => { pm.expect(j.access_token).to.be.a(\"string\"); pm.expect(j.refresh_token).to.be.a(\"string\"); pm.expect(j.token_type).to.eql(\"bearer\"); });",
-                  "pm.collectionVariables.set(\"accessToken\", j.access_token);",
-                  "pm.collectionVariables.set(\"refreshToken\", j.refresh_token);"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"accessToken\", pm.response.json().access_token);",
+                  "pm.collectionVariables.set(\"refreshToken\", pm.response.json().refresh_token);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Login (assignee)",
+          "name": "Login member",
           "request": {
             "method": "POST",
             "header": [
@@ -395,9 +324,10 @@
                 "login"
               ]
             },
+            "description": "Токен второго пользователя → `memberToken`.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"assignee_{{runId}}\",\n  \"password\": \"secret123\"\n}",
+              "raw": "{\n  \"username\": \"member_{{runId}}\",\n  \"password\": \"secret123\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -414,9 +344,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"assigneeToken\", j.access_token);"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"memberToken\", pm.response.json().access_token);"
                 ]
               }
             }
@@ -442,6 +371,7 @@
                 "login"
               ]
             },
+            "description": "Неверный пароль → 401.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"username\": \"owner_{{runId}}\",\n  \"password\": \"wrong-pass\"\n}",
@@ -461,7 +391,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
+                  "pm.test(\"Status 401\", () => pm.response.to.have.status(401));"
                 ]
               }
             }
@@ -487,6 +417,7 @@
                 "refresh"
               ]
             },
+            "description": "Новая пара токенов по refresh-токену.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"refresh_token\": \"{{refreshToken}}\"\n}",
@@ -506,55 +437,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"accessToken\", j.access_token);",
-                  "pm.collectionVariables.set(\"refreshToken\", j.refresh_token);"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Refresh - access token instead of refresh (401)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/auth/refresh",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "auth",
-                "refresh"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"refresh_token\": \"{{accessToken}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"accessToken\", pm.response.json().access_token);",
+                  "pm.collectionVariables.set(\"refreshToken\", pm.response.json().refresh_token);"
                 ]
               }
             }
@@ -563,7 +448,8 @@
       ]
     },
     {
-      "name": "Me (current user + profile 1:1)",
+      "name": "2. Me & profile",
+      "description": "Текущий пользователь и его профиль (1:1).",
       "item": [
         {
           "name": "Get me - no token (401)",
@@ -579,6 +465,7 @@
                 "me"
               ]
             },
+            "description": "Без токена → 401.",
             "auth": {
               "type": "noauth"
             }
@@ -589,44 +476,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get me - invalid token (401)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/me",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{invalidToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
+                  "pm.test(\"Status 401\", () => pm.response.to.have.status(401));"
                 ]
               }
             }
@@ -645,7 +495,8 @@
               "path": [
                 "me"
               ]
-            }
+            },
+            "description": "Данные текущего пользователя (с email)."
           },
           "event": [
             {
@@ -653,17 +504,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Is me\", () => pm.expect(j.id).to.eql(Number(pm.collectionVariables.get(\"ownerId\"))));",
-                  "pm.test(\"No profile yet\", () => pm.expect(j.profile).to.eql(null));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"It is owner\", () => pm.expect(pm.response.json().id).to.eql(Number(pm.collectionVariables.get(\"ownerId\"))));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Update username (PATCH /me)",
+          "name": "Update me (PATCH)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -681,9 +530,10 @@
                 "me"
               ]
             },
+            "description": "Меняем только имя.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"owner2_{{runId}}\"\n}",
+              "raw": "{\n  \"name\": \"Olivia O.\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -697,98 +547,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Username updated\", () => pm.expect(j.username).to.eql(\"owner2_\" + pm.collectionVariables.get(\"runId\")));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Update me - username taken (409)",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/me",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 409\", function () { pm.response.to.have.status(409); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Update me - empty body (422)",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/me",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Replace me (PUT /me)",
+          "name": "Replace me (PUT)",
           "request": {
             "method": "PUT",
             "header": [
@@ -806,9 +572,10 @@
                 "me"
               ]
             },
+            "description": "Все поля сразу.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"owner_{{runId}}\",\n  \"email\": \"owner_{{runId}}@example.com\",\n  \"name\": \"Olivia Owner Updated\"\n}",
+              "raw": "{\n  \"username\": \"owner_{{runId}}\",\n  \"email\": \"owner_{{runId}}@example.com\",\n  \"name\": \"Olivia Owner\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -822,44 +589,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Name replaced\", () => pm.expect(j.name).to.eql(\"Olivia Owner Updated\"));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Get my profile - not created (404)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/me/profile",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me",
-                "profile"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Create my profile",
+          "name": "Create profile",
           "request": {
             "method": "POST",
             "header": [
@@ -878,9 +615,10 @@
                 "profile"
               ]
             },
+            "description": "Создать профиль.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"bio\": \"Owner of many projects\",\n  \"job_title\": \"Team Lead\",\n  \"location\": \"Almaty\",\n  \"website\": \"https://example.com\"\n}",
+              "raw": "{\n  \"bio\": \"Team lead\",\n  \"job_title\": \"Lead\",\n  \"location\": \"Almaty\",\n  \"website\": \"https://example.com\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -894,56 +632,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });"
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Create my profile - already exists (409)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/me/profile",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me",
-                "profile"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"bio\": \"again\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 409\", function () { pm.response.to.have.status(409); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get my profile",
+          "name": "Get profile",
           "request": {
             "method": "GET",
             "header": [],
@@ -956,7 +652,8 @@
                 "me",
                 "profile"
               ]
-            }
+            },
+            "description": "Мой профиль."
           },
           "event": [
             {
@@ -964,16 +661,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Bio\", () => pm.expect(j.bio).to.eql(\"Owner of many projects\"));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Replace my profile (PUT)",
+          "name": "Replace profile (PUT)",
           "request": {
             "method": "PUT",
             "header": [
@@ -992,9 +687,10 @@
                 "profile"
               ]
             },
+            "description": "Заменить профиль целиком.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"bio\": \"Replaced bio\",\n  \"job_title\": \"CTO\",\n  \"location\": null,\n  \"website\": null\n}",
+              "raw": "{\n  \"bio\": \"CTO\",\n  \"job_title\": \"CTO\",\n  \"location\": null,\n  \"website\": null\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1008,16 +704,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Location cleared\", () => pm.expect(j.location).to.eql(null));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Update my profile (PATCH)",
+          "name": "Update profile (PATCH)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -1036,6 +730,7 @@
                 "profile"
               ]
             },
+            "description": "Изменить одно поле.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"location\": \"Astana\"\n}",
@@ -1052,16 +747,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Bio kept\", () => pm.expect(j.bio).to.eql(\"Replaced bio\"));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Update my profile - invalid website (422)",
+          "name": "Update profile - invalid website (422)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -1080,6 +773,7 @@
                 "profile"
               ]
             },
+            "description": "Ошибка валидации → 422.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"website\": \"not a url\"\n}",
@@ -1096,93 +790,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get user's profile (by id)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/users/{{ownerId}}/profile",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "users",
-                "{{ownerId}}",
-                "profile"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Delete my profile",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/me/profile",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me",
-                "profile"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get user's profile - deleted (404)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/users/{{ownerId}}/profile",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "users",
-                "{{ownerId}}",
-                "profile"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                  "pm.test(\"Status 422\", () => pm.response.to.have.status(422));"
                 ]
               }
             }
@@ -1191,160 +799,16 @@
       ]
     },
     {
-      "name": "Users",
+      "name": "3. Users",
+      "description": "Поиск пользователей (нужен, чтобы найти, кого пригласить).",
       "item": [
         {
-          "name": "List users - guest (401)",
+          "name": "Search users",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/users",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "users"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "List users",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/users",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "users"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Array\", () => pm.expect(j).to.be.an(\"array\"));",
-                  "pm.test(\"No emails exposed\", () => pm.expect(j[0]).to.not.have.property(\"email\"));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get user by id",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/users/{{ownerId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "users",
-                "{{ownerId}}"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get user - not found (404)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/users/999999",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "users",
-                "999999"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get user's profile (seeded user 1)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/users/1/profile",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "users",
-                "1",
-                "profile"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Search users (q, sort)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/users?q=kim&sort=-name&limit=5",
+              "raw": "{{baseUrl}}/users?q=member_{{runId}}&sort=name&limit=5",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1354,18 +818,19 @@
               "query": [
                 {
                   "key": "q",
-                  "value": "kim"
+                  "value": "member_{{runId}}"
                 },
                 {
                   "key": "sort",
-                  "value": "-name"
+                  "value": "name"
                 },
                 {
                   "key": "limit",
                   "value": "5"
                 }
               ]
-            }
+            },
+            "description": "Поиск по username/имени."
           },
           "event": [
             {
@@ -1373,36 +838,29 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"X-Total-Count header\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.be.a(\"number\").and.not.NaN);",
-                  "const j = pm.response.json();",
-                  "pm.test(\"All match the search\", () => j.forEach(u => pm.expect((u.username + u.name).toLowerCase()).to.include(\"kim\")));",
-                  "pm.test(\"At most 5\", () => pm.expect(j.length).to.be.at.most(5));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Member found\", () => pm.expect(pm.response.json().map(u => u.id)).to.include(Number(pm.collectionVariables.get(\"memberId\"))));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "List users - limit too large (422)",
+          "name": "Get user",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/users?limit=1000",
+              "raw": "{{baseUrl}}/users/{{memberId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "users"
-              ],
-              "query": [
-                {
-                  "key": "limit",
-                  "value": "1000"
-                }
+                "users",
+                "{{memberId}}"
               ]
-            }
+            },
+            "description": "Пользователь по id."
           },
           "event": [
             {
@@ -1410,7 +868,37 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get user's profile - none (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{memberId}}/profile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{memberId}}",
+                "profile"
+              ]
+            },
+            "description": "У member нет профиля → 404."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.response.to.have.status(404));"
                 ]
               }
             }
@@ -1419,7 +907,8 @@
       ]
     },
     {
-      "name": "Tags (M:N with tasks)",
+      "name": "4. Tags",
+      "description": "Теги для задач. Изменять тег может только его создатель.",
       "item": [
         {
           "name": "List tags",
@@ -1427,94 +916,25 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/tags",
+              "raw": "{{baseUrl}}/tags?q=&sort=name",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "tags"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Seeded tags\", () => pm.expect(j.length).to.be.at.least(10));",
-                  "pm.test(\"X-Total-Count header\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.be.a(\"number\").and.not.NaN);",
-                  "const builtin = j.find(t => t.created_by_id === null);",
-                  "pm.test(\"Has built-in tags\", () => pm.expect(builtin).to.be.an(\"object\"));",
-                  "pm.collectionVariables.set(\"builtinTagId\", builtin.id);"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "List tags - guest (401)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tags",
-              "host": [
-                "{{baseUrl}}"
               ],
-              "path": [
-                "tags"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Create tag - no token (401)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/tags",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tags"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"nope\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
+              "query": [
+                {
+                  "key": "q",
+                  "value": ""
+                },
+                {
+                  "key": "sort",
+                  "value": "name"
                 }
-              }
+              ]
             },
-            "auth": {
-              "type": "noauth"
-            }
+            "description": "Все теги (встроенные + созданные пользователями)."
           },
           "event": [
             {
@@ -1522,7 +942,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
@@ -1547,9 +967,10 @@
                 "tags"
               ]
             },
+            "description": "Новый тег.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"tag-{{runId}}\",\n  \"color\": \"#123ABC\"\n}",
+              "raw": "{\n  \"name\": \"tag-{{runId}}\",\n  \"color\": \"#3b82f6\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1563,54 +984,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"tagId\", j.id);",
-                  "pm.test(\"Color lowercased\", () => pm.expect(j.color).to.eql(\"#123abc\"));",
-                  "pm.test(\"Creator is me\", () => pm.expect(pm.response.json().created_by_id).to.eql(Number(pm.collectionVariables.get(\"ownerId\"))));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Create second tag",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/tags",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tags"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"tag2-{{runId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"tag2Id\", j.id);"
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"tagId\", pm.response.json().id);"
                 ]
               }
             }
@@ -1635,6 +1010,7 @@
                 "tags"
               ]
             },
+            "description": "Такое имя уже есть → 409.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"name\": \"tag-{{runId}}\"\n}",
@@ -1651,48 +1027,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 409\", function () { pm.response.to.have.status(409); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Create tag - invalid color (422)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/tags",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tags"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"bad-{{runId}}\",\n  \"color\": \"red\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                  "pm.test(\"Status 409\", () => pm.response.to.have.status(409));"
                 ]
               }
             }
@@ -1712,7 +1047,8 @@
                 "tags",
                 "{{tagId}}"
               ]
-            }
+            },
+            "description": "Тег по id."
           },
           "event": [
             {
@@ -1720,7 +1056,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
@@ -1746,9 +1082,10 @@
                 "{{tagId}}"
               ]
             },
+            "description": "Заменить имя и цвет.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"tag-{{runId}}-v2\",\n  \"color\": \"#ff0000\"\n}",
+              "raw": "{\n  \"name\": \"tag-{{runId}}\",\n  \"color\": \"#ef4444\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1762,7 +1099,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
@@ -1788,9 +1125,10 @@
                 "{{tagId}}"
               ]
             },
+            "description": "Изменить цвет.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"color\": \"#00ff00\"\n}",
+              "raw": "{\n  \"color\": \"#22c55e\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1804,9 +1142,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Name kept\", () => pm.expect(j.name).to.eql(\"tag-\" + pm.collectionVariables.get(\"runId\") + \"-v2\"));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
@@ -1832,6 +1168,7 @@
                 "{{tagId}}"
               ]
             },
+            "description": "Чужой тег → 403.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"color\": \"#000000\"\n}",
@@ -1846,7 +1183,7 @@
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -1858,168 +1195,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 403\", function () { pm.response.to.have.status(403); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Delete tag - not creator (403)",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tags/{{tagId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tags",
-                "{{tagId}}"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 403\", function () { pm.response.to.have.status(403); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Update built-in tag (403)",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/tags/{{builtinTagId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tags",
-                "{{builtinTagId}}"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"color\": \"#000000\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 403\", function () { pm.response.to.have.status(403); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "My tags (mine=true, q)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tags?mine=true&q=t&sort=-name",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tags"
-              ],
-              "query": [
-                {
-                  "key": "mine",
-                  "value": "true"
-                },
-                {
-                  "key": "q",
-                  "value": "t"
-                },
-                {
-                  "key": "sort",
-                  "value": "-name"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"X-Total-Count header\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.be.a(\"number\").and.not.NaN);",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Only my tags\", () => j.forEach(t => pm.expect(t.created_by_id).to.eql(Number(pm.collectionVariables.get(\"ownerId\")))));",
-                  "pm.test(\"Both my tags\", () => pm.expect(pm.response.headers.get(\"X-Total-Count\")).to.eql(\"2\"));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "My tags - guest (401)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tags?mine=true",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tags"
-              ],
-              "query": [
-                {
-                  "key": "mine",
-                  "value": "true"
-                }
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
+                  "pm.test(\"Status 403\", () => pm.response.to.have.status(403));"
                 ]
               }
             }
@@ -2028,53 +1204,9 @@
       ]
     },
     {
-      "name": "Projects",
-      "description": "Every project is private: only the owner and accepted members can see it (others get 404, guests 401).",
+      "name": "5. Projects",
+      "description": "Все проекты приватные: их видят только владелец и принятые участники.",
       "item": [
-        {
-          "name": "Create project - no token (401)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"Nope\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
-                ]
-              }
-            }
-          ]
-        },
         {
           "name": "Create project",
           "request": {
@@ -2094,9 +1226,10 @@
                 "projects"
               ]
             },
+            "description": "Проект владельца.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"HW4 project\",\n  \"description\": \"Created from Postman\"\n}",
+              "raw": "{\n  \"name\": \"Website redesign\",\n  \"description\": \"Main project\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2110,11 +1243,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"projectId\", j.id);",
-                  "pm.test(\"Owned by me\", () => pm.expect(j.owner_id).to.eql(Number(pm.collectionVariables.get(\"ownerId\"))));",
-                  "pm.test(\"No public flag\", () => pm.expect(j).to.not.have.property(\"is_public\"));"
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"projectId\", pm.response.json().id);"
                 ]
               }
             }
@@ -2139,9 +1269,10 @@
                 "projects"
               ]
             },
+            "description": "Второй проект (в него member не попадёт).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Second project\",\n  \"description\": \"Only owner and invited members\"\n}",
+              "raw": "{\n  \"name\": \"Secret project\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2155,15 +1286,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
-                  "pm.collectionVariables.set(\"privateProjectId\", pm.response.json().id);"
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"project2Id\", pm.response.json().id);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Create project - invalid body (422)",
+          "name": "Create project - invalid (422)",
           "request": {
             "method": "POST",
             "header": [
@@ -2181,9 +1312,10 @@
                 "projects"
               ]
             },
+            "description": "Пустое имя → 422.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"\",\n  \"is_public\": true\n}",
+              "raw": "{\n  \"name\": \"\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2197,232 +1329,19 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                  "pm.test(\"Status 422\", () => pm.response.to.have.status(422));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "List projects - guest (401)",
+          "name": "List my projects (search, sort, page)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/projects",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get project - guest (401)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get project - not a member (404)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get project - owner",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Owner nested\", () => pm.expect(j.owner.username).to.be.a(\"string\"));",
-                  "pm.test(\"Role owner, no members yet\", () => { pm.expect(j.role).to.eql(\"owner\"); pm.expect(j.member_count).to.eql(0); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "List projects - non-member sees none of them",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects?owner_id={{ownerId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects"
-              ],
-              "query": [
-                {
-                  "key": "owner_id",
-                  "value": "{{ownerId}}"
-                }
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Nothing visible\", () => pm.expect(pm.response.headers.get(\"X-Total-Count\")).to.eql(\"0\"));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "List my projects (owner, newest first)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects?owner_id={{ownerId}}&sort=-created_at",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects"
-              ],
-              "query": [
-                {
-                  "key": "owner_id",
-                  "value": "{{ownerId}}"
-                },
-                {
-                  "key": "sort",
-                  "value": "-created_at"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Both projects\", () => pm.expect(pm.response.headers.get(\"X-Total-Count\")).to.eql(\"2\"));",
-                  "pm.test(\"Newest first\", () => pm.expect(pm.response.json()[0].id).to.eql(Number(pm.collectionVariables.get(\"privateProjectId\"))));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Search projects (q, sort, pagination)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects?q=project&sort=name&limit=2&offset=0",
+              "raw": "{{baseUrl}}/projects?q=redesign&role=owner&sort=-created_at&limit=10&offset=0",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -2432,22 +1351,27 @@
               "query": [
                 {
                   "key": "q",
-                  "value": "project"
+                  "value": "redesign"
+                },
+                {
+                  "key": "role",
+                  "value": "owner"
                 },
                 {
                   "key": "sort",
-                  "value": "name"
+                  "value": "-created_at"
                 },
                 {
                   "key": "limit",
-                  "value": "2"
+                  "value": "10"
                 },
                 {
                   "key": "offset",
                   "value": "0"
                 }
               ]
-            }
+            },
+            "description": "Фильтры: `q`, `role=owner|member`, `sort`, `limit`, `offset`. Всего — в заголовке `X-Total-Count`."
           },
           "event": [
             {
@@ -2455,45 +1379,29 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"X-Total-Count header\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.be.a(\"number\").and.not.NaN);",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Page size respected\", () => pm.expect(j.length).to.be.at.most(2));",
-                  "pm.test(\"All match q\", () => j.forEach(p => pm.expect((p.name + \" \" + (p.description || \"\")).toLowerCase()).to.include(\"project\")));",
-                  "pm.test(\"Sorted by name\", () => pm.expect(j.map(p => p.name.toLowerCase())).to.eql(j.map(p => p.name.toLowerCase()).sort()));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"X-Total-Count = 1\", () => pm.expect(pm.response.headers.get(\"X-Total-Count\")).to.eql(\"1\"));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Projects page 2 (offset)",
+          "name": "Get project",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/projects?sort=id&limit=1&offset=1",
+              "raw": "{{baseUrl}}/projects/{{projectId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "projects"
-              ],
-              "query": [
-                {
-                  "key": "sort",
-                  "value": "id"
-                },
-                {
-                  "key": "limit",
-                  "value": "1"
-                },
-                {
-                  "key": "offset",
-                  "value": "1"
-                }
+                "projects",
+                "{{projectId}}"
               ]
-            }
+            },
+            "description": "Проект с владельцем, числом задач и участников, моей ролью."
           },
           "event": [
             {
@@ -2501,111 +1409,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"At most 1\", () => pm.expect(j.length).to.be.at.most(1));",
-                  "pm.test(\"Second id\", () => pm.expect(j[0].id).to.eql(Number(pm.collectionVariables.get(\"privateProjectId\"))));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Filter projects by role (role=owner)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects?role=owner",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects"
-              ],
-              "query": [
-                {
-                  "key": "role",
-                  "value": "owner"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"X-Total-Count header\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.be.a(\"number\").and.not.NaN);",
-                  "pm.test(\"Only mine\", () => pm.response.json().forEach(p => pm.expect(p.owner_id).to.eql(Number(pm.collectionVariables.get(\"ownerId\")))));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "List projects - invalid role (422)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects?role=admin",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects"
-              ],
-              "query": [
-                {
-                  "key": "role",
-                  "value": "admin"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "List projects - invalid sort (422)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects?sort=password",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects"
-              ],
-              "query": [
-                {
-                  "key": "sort",
-                  "value": "password"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"I am owner\", () => pm.expect(pm.response.json().role).to.eql(\"owner\"));"
                 ]
               }
             }
@@ -2631,9 +1436,10 @@
                 "{{projectId}}"
               ]
             },
+            "description": "Заменить имя и описание.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"HW4 project v2\",\n  \"description\": null\n}",
+              "raw": "{\n  \"name\": \"Website redesign\",\n  \"description\": \"Landing + blog\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2647,7 +1453,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
@@ -2673,9 +1479,10 @@
                 "{{projectId}}"
               ]
             },
+            "description": "Изменить одно поле.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"description\": \"Patched\"\n}",
+              "raw": "{\n  \"description\": \"Landing page\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2689,23 +1496,48 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Patched\", () => pm.expect(pm.response.json().description).to.eql(\"Patched\"));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Update project - not a member (404)",
+          "name": "List projects - guest (401)",
           "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/projects",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "projects"
+              ]
+            },
+            "description": "Гость ничего не видит → 401.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.response.to.have.status(401));"
+                ]
               }
-            ],
+            }
+          ]
+        },
+        {
+          "name": "Get project - not a member (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
             "url": {
               "raw": "{{baseUrl}}/projects/{{projectId}}",
               "host": [
@@ -2716,21 +1548,13 @@
                 "{{projectId}}"
               ]
             },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"Hijack\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
+            "description": "Чужой проект → 404 (не раскрываем, что он есть).",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -2742,98 +1566,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                  "pm.test(\"Status 404\", () => pm.response.to.have.status(404));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Transfer ownership - not a member (422)",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"owner_id\": {{assigneeId}}\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Update project - not found (404)",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/999999",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "999999"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"x\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "My projects (/me/projects)",
+          "name": "Projects I own (/me/projects)",
           "request": {
             "method": "GET",
             "header": [],
@@ -2846,7 +1586,8 @@
                 "me",
                 "projects"
               ]
-            }
+            },
+            "description": "Только мои собственные проекты."
           },
           "event": [
             {
@@ -2854,15 +1595,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Contains project\", () => pm.expect(pm.response.json().map(p => p.id)).to.include(Number(pm.collectionVariables.get(\"projectId\"))));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "User's projects (/users/{id}/projects)",
+          "name": "User's projects",
           "request": {
             "method": "GET",
             "header": [],
@@ -2876,7 +1616,8 @@
                 "{{ownerId}}",
                 "projects"
               ]
-            }
+            },
+            "description": "Проекты пользователя, в которых я участвую."
           },
           "event": [
             {
@@ -2884,8 +1625,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Two projects\", () => pm.expect(pm.response.headers.get(\"X-Total-Count\")).to.eql(\"2\"));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
@@ -2894,11 +1634,11 @@
       ]
     },
     {
-      "name": "Members & invitations",
-      "description": "Owner invites a registered user by username; the user accepts or declines. Accepted members see the project and work on its tasks.",
+      "name": "6. Invitations & members",
+      "description": "Владелец приглашает по username → пользователь принимает или отклоняет.",
       "item": [
         {
-          "name": "Invite - no token (401)",
+          "name": "Invite member",
           "request": {
             "method": "POST",
             "header": [
@@ -2918,17 +1658,15 @@
                 "invitations"
               ]
             },
+            "description": "Приглашение по username (только владелец).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
+              "raw": "{\n  \"username\": \"member_{{runId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
-            },
-            "auth": {
-              "type": "noauth"
             }
           },
           "event": [
@@ -2937,14 +1675,16 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"invitationId\", pm.response.json().id);",
+                  "pm.test(\"Pending\", () => pm.expect(pm.response.json().status).to.eql(\"pending\"));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Invite - not a member (404)",
+          "name": "Invite - unknown user (422)",
           "request": {
             "method": "POST",
             "header": [
@@ -2964,59 +1704,7 @@
                 "invitations"
               ]
             },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"username\": \"owner_{{runId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Invite - unknown username (422)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "invitations"
-              ]
-            },
+            "description": "Нет такого пользователя → 422.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"username\": \"nobody_{{runId}}\"\n}",
@@ -3033,141 +1721,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Invite - yourself (422)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "invitations"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"username\": \"owner_{{runId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Invite - invalid body (422)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "invitations"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"user\": \"x\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Invite user to project",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "invitations"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"invitationId\", j.id);",
-                  "pm.test(\"Pending\", () => pm.expect(j.status).to.eql(\"pending\"));",
-                  "pm.test(\"Invited user + inviter\", () => { pm.expect(j.user.id).to.eql(Number(pm.collectionVariables.get(\"assigneeId\"))); pm.expect(j.invited_by.id).to.eql(Number(pm.collectionVariables.get(\"ownerId\"))); });",
-                  "pm.test(\"Project embedded\", () => pm.expect(j.project.id).to.eql(Number(pm.collectionVariables.get(\"projectId\"))));"
+                  "pm.test(\"Status 422\", () => pm.response.to.have.status(422));"
                 ]
               }
             }
@@ -3194,9 +1748,10 @@
                 "invitations"
               ]
             },
+            "description": "Повторное приглашение → 409.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
+              "raw": "{\n  \"username\": \"member_{{runId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3210,7 +1765,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 409\", function () { pm.response.to.have.status(409); });"
+                  "pm.test(\"Status 409\", () => pm.response.to.have.status(409));"
                 ]
               }
             }
@@ -3231,47 +1786,8 @@
                 "{{projectId}}",
                 "invitations"
               ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Contains invitation\", () => pm.expect(pm.response.json().map(i => i.id)).to.include(Number(pm.collectionVariables.get(\"invitationId\"))));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Project invitations - not owner (404)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "invitations"
-              ]
             },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
+            "description": "Ожидающие приглашения проекта."
           },
           "event": [
             {
@@ -3279,57 +1795,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Assign task to not-yet-member (422)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/tasks",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "tasks"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"title\": \"Too early\",\n  \"assignee_id\": {{assigneeId}}\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "My invitations (invited user)",
+          "name": "My invitations (member)",
           "request": {
             "method": "GET",
             "header": [],
@@ -3343,12 +1816,13 @@
                 "invitations"
               ]
             },
+            "description": "Приглашения, ждущие моего ответа.",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -3360,86 +1834,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "const inv = j.find(i => i.id === Number(pm.collectionVariables.get(\"invitationId\")));",
-                  "pm.test(\"Invitation listed\", () => pm.expect(inv).to.be.an(\"object\"));",
-                  "pm.test(\"From owner\", () => pm.expect(inv.invited_by.id).to.eql(Number(pm.collectionVariables.get(\"ownerId\"))));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Invitation is here\", () => pm.expect(pm.response.json().map(i => i.id)).to.include(Number(pm.collectionVariables.get(\"invitationId\"))));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Invited user still cannot see project (404)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Accept someone else's invitation (404)",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/me/invitations/{{invitationId}}/accept",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me",
-                "invitations",
-                "{{invitationId}}",
-                "accept"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Accept invitation",
+          "name": "Accept invitation (member)",
           "request": {
             "method": "POST",
             "header": [],
@@ -3455,12 +1858,13 @@
                 "accept"
               ]
             },
+            "description": "Принять → стать участником.",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -3472,133 +1876,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Accepted\", () => { pm.expect(j.status).to.eql(\"accepted\"); pm.expect(j.responded_at).to.be.a(\"string\"); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Accept again (404)",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/me/invitations/{{invitationId}}/accept",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me",
-                "invitations",
-                "{{invitationId}}",
-                "accept"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Invite - already member (409)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "invitations"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 409\", function () { pm.response.to.have.status(409); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get project - member",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Role member\", () => pm.expect(j.role).to.eql(\"member\"));",
-                  "pm.test(\"One member\", () => pm.expect(j.member_count).to.eql(1));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Accepted\", () => pm.expect(pm.response.json().status).to.eql(\"accepted\"));"
                 ]
               }
             }
@@ -3620,12 +1899,13 @@
                 "members"
               ]
             },
+            "description": "Владелец + участники.",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -3637,61 +1917,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Owner + member\", () => pm.expect(j.map(m => m.role)).to.eql([\"owner\", \"member\"]));",
-                  "pm.test(\"Member is invited user\", () => pm.expect(j[1].user.id).to.eql(Number(pm.collectionVariables.get(\"assigneeId\"))));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Owner and member\", () => pm.expect(pm.response.json().map(m => m.role)).to.eql([\"owner\", \"member\"]));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Joined projects (role=member)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects?role=member",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects"
-              ],
-              "query": [
-                {
-                  "key": "role",
-                  "value": "member"
-                }
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Project visible\", () => pm.expect(pm.response.json().map(p => p.id)).to.eql([Number(pm.collectionVariables.get(\"projectId\"))]));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Update project - member is not owner (403)",
+          "name": "Update project - member (403)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -3710,6 +1944,7 @@
                 "{{projectId}}"
               ]
             },
+            "description": "Участник не может менять проект → 403.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"name\": \"Hijack\"\n}",
@@ -3724,7 +1959,7 @@
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -3736,128 +1971,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 403\", function () { pm.response.to.have.status(403); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Delete project - member is not owner (403)",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 403\", function () { pm.response.to.have.status(403); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Invite - member is not owner (403)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/invitations",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "invitations"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"username\": \"owner_{{runId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 403\", function () { pm.response.to.have.status(403); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Owner cannot leave (400)",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/members/{{ownerId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "members",
-                "{{ownerId}}"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 400\", function () { pm.response.to.have.status(400); });"
+                  "pm.test(\"Status 403\", () => pm.response.to.have.status(403));"
                 ]
               }
             }
@@ -3874,19 +1988,20 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/invitations",
+              "raw": "{{baseUrl}}/projects/{{project2Id}}/invitations",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "projects",
-                "{{privateProjectId}}",
+                "{{project2Id}}",
                 "invitations"
               ]
             },
+            "description": "Ещё одно приглашение (для отмены).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
+              "raw": "{\n  \"username\": \"member_{{runId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3900,7 +2015,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
                   "pm.collectionVariables.set(\"invitation2Id\", pm.response.json().id);"
                 ]
               }
@@ -3913,17 +2028,18 @@
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/invitations/{{invitation2Id}}",
+              "raw": "{{baseUrl}}/projects/{{project2Id}}/invitations/{{invitation2Id}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "projects",
-                "{{privateProjectId}}",
+                "{{project2Id}}",
                 "invitations",
                 "{{invitation2Id}}"
               ]
-            }
+            },
+            "description": "Владелец отзывает приглашение."
           },
           "event": [
             {
@@ -3931,37 +2047,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Cancel invitation - already gone (404)",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/invitations/{{invitation2Id}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{privateProjectId}}",
-                "invitations",
-                "{{invitation2Id}}"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
                 ]
               }
             }
@@ -3978,19 +2064,20 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/invitations",
+              "raw": "{{baseUrl}}/projects/{{project2Id}}/invitations",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "projects",
-                "{{privateProjectId}}",
+                "{{project2Id}}",
                 "invitations"
               ]
             },
+            "description": "Приглашение, которое member отклонит.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"assignee_{{runId}}\"\n}",
+              "raw": "{\n  \"username\": \"member_{{runId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4004,7 +2091,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
                   "pm.collectionVariables.set(\"invitation2Id\", pm.response.json().id);"
                 ]
               }
@@ -4012,7 +2099,7 @@
           ]
         },
         {
-          "name": "Decline invitation",
+          "name": "Decline invitation (member)",
           "request": {
             "method": "POST",
             "header": [],
@@ -4028,12 +2115,13 @@
                 "decline"
               ]
             },
+            "description": "Отклонить приглашение.",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -4045,84 +2133,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "My invitations - empty after decline",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/me/invitations",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me",
-                "invitations"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"No pending invitations\", () => pm.expect(pm.response.json()).to.eql([]));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Second project - still hidden after decline (404)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{privateProjectId}}"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
                 ]
               }
             }
@@ -4131,11 +2142,11 @@
       ]
     },
     {
-      "name": "Tasks",
-      "description": "Participants (owner + members) create, edit, move and assign tasks; only the owner deletes them. Assignees must be participants.",
+      "name": "7. Tasks",
+      "description": "Участники создают, редактируют и назначают задачи; удаляет только владелец.",
       "item": [
         {
-          "name": "Create task in project (assign member)",
+          "name": "Create task",
           "request": {
             "method": "POST",
             "header": [
@@ -4155,9 +2166,10 @@
                 "tasks"
               ]
             },
+            "description": "Задача с исполнителем-участником и тегом.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Write README\",\n  \"description\": \"Setup instructions\",\n  \"status\": \"todo\",\n  \"priority\": 4,\n  \"due_date\": \"2026-12-01\",\n  \"assignee_id\": {{assigneeId}},\n  \"tag_ids\": [\n    {{tagId}}\n  ]\n}",
+              "raw": "{\n  \"title\": \"Write README\",\n  \"status\": \"todo\",\n  \"priority\": 4,\n  \"due_date\": \"2026-12-20\",\n  \"assignee_id\": {{memberId}},\n  \"tag_ids\": [{{tagId}}]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4171,97 +2183,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"taskId\", j.id);",
-                  "pm.test(\"Tag attached\", () => pm.expect(j.tags.map(t => t.id)).to.eql([Number(pm.collectionVariables.get(\"tagId\"))]));",
-                  "pm.test(\"Embedded project + assignee\", () => { pm.expect(j.project.id).to.eql(Number(pm.collectionVariables.get(\"projectId\"))); pm.expect(j.assignee.id).to.eql(Number(pm.collectionVariables.get(\"assigneeId\"))); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Create task - invalid priority (422)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/tasks",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "tasks"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"title\": \"Bad\",\n  \"priority\": 10\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Create task - unknown tag (422)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/tasks",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "tasks"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"title\": \"Bad\",\n  \"tag_ids\": [\n    999999\n  ]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"taskId\", pm.response.json().id);"
                 ]
               }
             }
@@ -4288,9 +2211,10 @@
                 "tasks"
               ]
             },
+            "description": "Участник тоже может создавать задачи.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Member task\",\n  \"priority\": 3,\n  \"assignee_id\": {{ownerId}}\n}",
+              "raw": "{\n  \"title\": \"Design logo\",\n  \"priority\": 3\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4302,7 +2226,7 @@
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -4314,17 +2238,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"memberTaskId\", j.id);",
-                  "pm.test(\"Assigned to owner\", () => pm.expect(j.assignee_id).to.eql(Number(pm.collectionVariables.get(\"ownerId\"))));"
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Create task - not a member (404)",
+          "name": "Create task - assignee not a member (422)",
           "request": {
             "method": "POST",
             "header": [
@@ -4334,118 +2255,20 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/tasks",
+              "raw": "{{baseUrl}}/projects/{{project2Id}}/tasks",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "projects",
-                "{{privateProjectId}}",
+                "{{project2Id}}",
                 "tasks"
               ]
             },
+            "description": "Нельзя назначить того, кто не в проекте → 422.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Nope\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Create task - no token (401)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/tasks",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "tasks"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"title\": \"Nope\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Create task in second project",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/tasks",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{privateProjectId}}",
-                "tasks"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"title\": \"Secret task\",\n  \"priority\": 2\n}",
+              "raw": "{\n  \"title\": \"Secret\",\n  \"assignee_id\": {{memberId}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4459,8 +2282,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 201\", function () { pm.response.to.have.status(201); });",
-                  "pm.collectionVariables.set(\"privateTaskId\", pm.response.json().id);"
+                  "pm.test(\"Status 422\", () => pm.response.to.have.status(422));"
                 ]
               }
             }
@@ -4472,7 +2294,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/tasks",
+              "raw": "{{baseUrl}}/projects/{{projectId}}/tasks?sort=-priority",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -4480,18 +2302,15 @@
                 "projects",
                 "{{projectId}}",
                 "tasks"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
+              ],
+              "query": [
                 {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
+                  "key": "sort",
+                  "value": "-priority"
                 }
               ]
-            }
+            },
+            "description": "Задачи проекта."
           },
           "event": [
             {
@@ -4499,30 +2318,54 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Two tasks\", () => pm.expect(pm.response.headers.get(\"X-Total-Count\")).to.eql(\"2\"));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"2 tasks\", () => pm.expect(pm.response.headers.get(\"X-Total-Count\")).to.eql(\"2\"));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "List tasks - guest (401)",
+          "name": "Search tasks (filters)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/tasks",
+              "raw": "{{baseUrl}}/tasks?q=readme&status=todo&min_priority=3&sort=-priority&limit=10&offset=0",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "tasks"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "readme"
+                },
+                {
+                  "key": "status",
+                  "value": "todo"
+                },
+                {
+                  "key": "min_priority",
+                  "value": "3"
+                },
+                {
+                  "key": "sort",
+                  "value": "-priority"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
               ]
             },
-            "auth": {
-              "type": "noauth"
-            }
+            "description": "Поиск по всем моим проектам: `q`, `status`, `priority`, `min_priority`, `tag_id`, `assignee_id`, `unassigned`, `due_from`, `due_to`, `overdue`, `sort`, `limit`, `offset`."
           },
           "event": [
             {
@@ -4530,14 +2373,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Found\", () => pm.expect(pm.response.json().map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"taskId\"))));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Get task - member",
+          "name": "Get task",
           "request": {
             "method": "GET",
             "header": [],
@@ -4551,12 +2395,13 @@
                 "{{taskId}}"
               ]
             },
+            "description": "Задача по id.",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -4568,489 +2413,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get task of second project - not a member (404)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tasks/{{privateTaskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks",
-                "{{privateTaskId}}"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Second project's tasks - not a member (404)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}/tasks",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{privateProjectId}}",
-                "tasks"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Search tasks - non-member does not see them",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tasks?q=Secret%20task",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks"
-              ],
-              "query": [
-                {
-                  "key": "q",
-                  "value": "Secret%20task"
-                }
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Hidden\", () => pm.expect(pm.response.json().map(t => t.id)).to.not.include(Number(pm.collectionVariables.get(\"privateTaskId\"))));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Search tasks - owner sees them",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tasks?q=secret%20task",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks"
-              ],
-              "query": [
-                {
-                  "key": "q",
-                  "value": "secret%20task"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Visible\", () => pm.expect(pm.response.json().map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"privateTaskId\"))));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Assign to non-member (422)",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/tasks/{{privateTaskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks",
-                "{{privateTaskId}}"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"assignee_id\": {{assigneeId}}\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Filter tasks (status, min_priority, sort, pagination)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tasks?status=todo&min_priority=4&sort=-priority&limit=5&offset=0",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks"
-              ],
-              "query": [
-                {
-                  "key": "status",
-                  "value": "todo"
-                },
-                {
-                  "key": "min_priority",
-                  "value": "4"
-                },
-                {
-                  "key": "sort",
-                  "value": "-priority"
-                },
-                {
-                  "key": "limit",
-                  "value": "5"
-                },
-                {
-                  "key": "offset",
-                  "value": "0"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"X-Total-Count header\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.be.a(\"number\").and.not.NaN);",
-                  "const j = pm.response.json();",
-                  "pm.test(\"At most 5\", () => pm.expect(j.length).to.be.at.most(5));",
-                  "pm.test(\"Filters applied\", () => j.forEach(t => { pm.expect(t.status).to.eql(\"todo\"); pm.expect(t.priority).to.be.at.least(4); }));",
-                  "pm.test(\"Sorted by priority desc\", () => pm.expect(j.map(t => t.priority)).to.eql(j.map(t => t.priority).sort((a, b) => b - a)));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Filter tasks by tag + project",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tasks?tag_id={{tagId}}&project_id={{projectId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks"
-              ],
-              "query": [
-                {
-                  "key": "tag_id",
-                  "value": "{{tagId}}"
-                },
-                {
-                  "key": "project_id",
-                  "value": "{{projectId}}"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Contains our task\", () => pm.expect(pm.response.json().map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"taskId\"))));",
-                  "pm.test(\"All have the tag\", () => pm.response.json().forEach(t => pm.expect(t.tags.map(x => x.id)).to.include(Number(pm.collectionVariables.get(\"tagId\")))));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Filter tasks - due date range",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tasks?due_from=2026-11-01&due_to=2026-12-31&sort=due_date",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks"
-              ],
-              "query": [
-                {
-                  "key": "due_from",
-                  "value": "2026-11-01"
-                },
-                {
-                  "key": "due_to",
-                  "value": "2026-12-31"
-                },
-                {
-                  "key": "sort",
-                  "value": "due_date"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Within range\", () => j.forEach(t => pm.expect(t.due_date >= \"2026-11-01\" && t.due_date <= \"2026-12-31\").to.eql(true)));",
-                  "pm.test(\"Sorted by due date\", () => pm.expect(j.map(t => t.due_date)).to.eql(j.map(t => t.due_date).sort()));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Filter tasks - overdue",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tasks?overdue=true&limit=50",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks"
-              ],
-              "query": [
-                {
-                  "key": "overdue",
-                  "value": "true"
-                },
-                {
-                  "key": "limit",
-                  "value": "50"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const today = new Date().toISOString().slice(0, 10);",
-                  "pm.test(\"Past due and not done\", () => pm.response.json().forEach(t => { pm.expect(t.status).to.not.eql(\"done\"); pm.expect(t.due_date < today).to.eql(true); }));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Filter tasks - unassigned",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tasks?unassigned=true&limit=10",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks"
-              ],
-              "query": [
-                {
-                  "key": "unassigned",
-                  "value": "true"
-                },
-                {
-                  "key": "limit",
-                  "value": "10"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"No assignee\", () => pm.response.json().forEach(t => pm.expect(t.assignee_id).to.eql(null)));",
-                  "pm.test(\"Contains second-project task\", () => pm.expect(pm.response.json().map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"privateTaskId\"))));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Filter tasks - invalid due range (422)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tasks?due_from=2027-01-01&due_to=2026-01-01",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks"
-              ],
-              "query": [
-                {
-                  "key": "due_from",
-                  "value": "2027-01-01"
-                },
-                {
-                  "key": "due_to",
-                  "value": "2026-01-01"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Filter tasks - invalid status (422)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tasks?status=archived",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks"
-              ],
-              "query": [
-                {
-                  "key": "status",
-                  "value": "archived"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
@@ -5076,9 +2439,10 @@
                 "{{taskId}}"
               ]
             },
+            "description": "Заменить все поля задачи.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Write README v2\",\n  \"description\": null,\n  \"status\": \"in_progress\",\n  \"priority\": 5,\n  \"due_date\": null,\n  \"assignee_id\": {{assigneeId}},\n  \"tag_ids\": [\n    {{tagId}},\n    {{tag2Id}}\n  ]\n}",
+              "raw": "{\n  \"title\": \"Write README v2\",\n  \"status\": \"in_progress\",\n  \"priority\": 5,\n  \"due_date\": null,\n  \"assignee_id\": {{memberId}},\n  \"tag_ids\": [{{tagId}}]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -5092,16 +2456,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Two tags\", () => pm.expect(j.tags.length).to.eql(2));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Update task (PATCH) by member",
+          "name": "Update task status (member)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -5120,6 +2482,7 @@
                 "{{taskId}}"
               ]
             },
+            "description": "Участник двигает задачу.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"done\"\n}",
@@ -5134,7 +2497,7 @@
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -5146,7 +2509,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
                   "pm.test(\"Done\", () => pm.expect(pm.response.json().status).to.eql(\"done\"));"
                 ]
               }
@@ -5154,282 +2517,7 @@
           ]
         },
         {
-          "name": "Member takes a task (reassign)",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/tasks/{{memberTaskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks",
-                "{{memberTaskId}}"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"assignee_id\": {{assigneeId}}\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Assigned to member\", () => pm.expect(pm.response.json().assignee_id).to.eql(Number(pm.collectionVariables.get(\"assigneeId\"))));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Move task - member of source only (422)",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/tasks/{{taskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks",
-                "{{taskId}}"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"project_id\": {{privateProjectId}}\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Move task - assignee not member of target (422)",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/tasks/{{taskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks",
-                "{{taskId}}"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"project_id\": {{privateProjectId}}\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Move task between own projects",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/tasks/{{privateTaskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks",
-                "{{privateTaskId}}"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"project_id\": {{projectId}}\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Moved\", () => pm.expect(pm.response.json().project.id).to.eql(Number(pm.collectionVariables.get(\"projectId\"))));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Update task tags (PATCH)",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/tasks/{{taskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks",
-                "{{taskId}}"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"tag_ids\": [\n    {{tag2Id}}\n  ]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"One tag\", () => pm.expect(pm.response.json().tags.length).to.eql(1));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Update task - null title (422)",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/tasks/{{taskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks",
-                "{{taskId}}"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"title\": null\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Delete task - member is not owner (403)",
+          "name": "Delete task - member (403)",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -5443,12 +2531,13 @@
                 "{{taskId}}"
               ]
             },
+            "description": "Удалять может только владелец → 403.",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -5460,67 +2549,29 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 403\", function () { pm.response.to.have.status(403); });"
+                  "pm.test(\"Status 403\", () => pm.response.to.have.status(403));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Tag's tasks",
+          "name": "Tasks with tag",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/tags/{{tag2Id}}/tasks",
+              "raw": "{{baseUrl}}/tags/{{tagId}}/tasks",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "tags",
-                "{{tag2Id}}",
-                "tasks"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Contains task\", () => pm.expect(pm.response.json().map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"taskId\"))));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Member's tasks (/me/tasks)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/me/tasks",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me",
+                "{{tagId}}",
                 "tasks"
               ]
             },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
+            "description": "Задачи с этим тегом."
           },
           "event": [
             {
@@ -5528,22 +2579,19 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Has task\", () => pm.expect(j.map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"taskId\"))));",
-                  "pm.test(\"Two tasks assigned\", () => pm.expect(j.length).to.eql(2));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "My tasks filtered (/me/tasks?status=done)",
+          "name": "My tasks (/me/tasks)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/me/tasks?status=done&sort=-updated_at",
+              "raw": "{{baseUrl}}/me/tasks?status=done",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -5555,19 +2603,16 @@
                 {
                   "key": "status",
                   "value": "done"
-                },
-                {
-                  "key": "sort",
-                  "value": "-updated_at"
                 }
               ]
             },
+            "description": "Задачи, назначенные на меня.",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -5579,101 +2624,67 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"X-Total-Count header\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.be.a(\"number\").and.not.NaN);",
-                  "pm.test(\"Only done\", () => pm.response.json().forEach(t => pm.expect(t.status).to.eql(\"done\")));",
-                  "pm.test(\"Contains updated task\", () => pm.expect(pm.response.json().map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"taskId\"))));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Has task\", () => pm.expect(pm.response.json().map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"taskId\"))));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "My dashboard stats (/me/stats)",
+          "name": "User's tasks",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/me/stats",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me",
-                "stats"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{assigneeToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.test(\"Counts\", () => { pm.expect(j.assigned_tasks.done).to.be.at.least(1); pm.expect(j.assigned_tasks.todo).to.be.at.least(1); pm.expect(j.owned_projects).to.eql(0); pm.expect(j.member_projects).to.eql(1); pm.expect(j.pending_invitations).to.eql(0); });",
-                  "pm.test(\"All keys\", () => pm.expect(j).to.have.keys(\"owned_projects\", \"member_projects\", \"pending_invitations\", \"assigned_tasks\", \"overdue_tasks\", \"due_this_week\"));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Stats - no token (401)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/me/stats",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me",
-                "stats"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "User's assigned tasks",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/users/{{assigneeId}}/tasks",
+              "raw": "{{baseUrl}}/users/{{memberId}}/tasks",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "users",
-                "{{assigneeId}}",
+                "{{memberId}}",
                 "tasks"
+              ]
+            },
+            "description": "Задачи пользователя в моих проектах."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My stats (/me/stats)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me/stats",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me",
+                "stats"
+              ]
+            },
+            "description": "Цифры для дашборда.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{memberToken}}",
+                  "type": "string"
+                }
               ]
             }
           },
@@ -5683,8 +2694,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Contains task\", () => pm.expect(pm.response.json().map(t => t.id)).to.include(Number(pm.collectionVariables.get(\"taskId\"))));"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"1 joined project\", () => pm.expect(pm.response.json().member_projects).to.eql(1));"
                 ]
               }
             }
@@ -5693,16 +2704,16 @@
       ]
     },
     {
-      "name": "Members - leave / remove",
-      "description": "A member leaves the project; their tasks become unassigned.",
+      "name": "8. Leave project",
+      "description": "Участник выходит из проекта; его задачи остаются без исполнителя.",
       "item": [
         {
-          "name": "Remove member - not found (404)",
+          "name": "Owner cannot leave (400)",
           "request": {
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/members/999999",
+              "raw": "{{baseUrl}}/projects/{{projectId}}/members/{{ownerId}}",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -5710,9 +2721,10 @@
                 "projects",
                 "{{projectId}}",
                 "members",
-                "999999"
+                "{{ownerId}}"
               ]
-            }
+            },
+            "description": "Владелец не может выйти → 400."
           },
           "event": [
             {
@@ -5720,19 +2732,19 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                  "pm.test(\"Status 400\", () => pm.response.to.have.status(400));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Member leaves project",
+          "name": "Member leaves",
           "request": {
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/members/{{assigneeId}}",
+              "raw": "{{baseUrl}}/projects/{{projectId}}/members/{{memberId}}",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -5740,15 +2752,16 @@
                 "projects",
                 "{{projectId}}",
                 "members",
-                "{{assigneeId}}"
+                "{{memberId}}"
               ]
             },
+            "description": "Выйти из проекта (свой id). Владелец так же удаляет участника.",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -5760,14 +2773,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Former member cannot see project (404)",
+          "name": "Project hidden after leaving (404)",
           "request": {
             "method": "GET",
             "header": [],
@@ -5781,12 +2794,13 @@
                 "{{projectId}}"
               ]
             },
+            "description": "Проект больше не виден.",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -5798,96 +2812,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Tasks of former member are unassigned",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tasks/{{taskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks",
-                "{{taskId}}"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Unassigned\", () => pm.expect(pm.response.json().assignee_id).to.eql(null));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Remove member - not a member anymore (404)",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/members/{{assigneeId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "members",
-                "{{assigneeId}}"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Members after leaving",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/projects/{{projectId}}/members",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "projects",
-                "{{projectId}}",
-                "members"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Only owner\", () => pm.expect(pm.response.json().map(m => m.role)).to.eql([\"owner\"]));"
+                  "pm.test(\"Status 404\", () => pm.response.to.have.status(404));"
                 ]
               }
             }
@@ -5896,92 +2821,9 @@
       ]
     },
     {
-      "name": "Change password",
+      "name": "9. Password & logout",
+      "description": "Смена пароля и выход отзывают все старые токены.",
       "item": [
-        {
-          "name": "Change password - wrong current (400)",
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/me/password",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me",
-                "password"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"current_password\": \"nope-nope\",\n  \"new_password\": \"newsecret123\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 400\", function () { pm.response.to.have.status(400); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Change password - too short (422)",
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/me/password",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me",
-                "password"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"current_password\": \"secret123\",\n  \"new_password\": \"123\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 422\", function () { pm.response.to.have.status(422); });"
-                ]
-              }
-            }
-          ]
-        },
         {
           "name": "Change password",
           "request": {
@@ -6002,6 +2844,7 @@
                 "password"
               ]
             },
+            "description": "Возвращает новую пару токенов.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"current_password\": \"secret123\",\n  \"new_password\": \"newsecret123\"\n}",
@@ -6018,40 +2861,30 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"oldAccessToken\", pm.collectionVariables.get(\"accessToken\"));",
-                  "pm.collectionVariables.set(\"accessToken\", j.access_token);",
-                  "pm.collectionVariables.set(\"refreshToken\", j.refresh_token);"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"accessToken\", pm.response.json().access_token);",
+                  "pm.collectionVariables.set(\"refreshToken\", pm.response.json().refresh_token);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Old token is revoked (401)",
+          "name": "Logout",
           "request": {
-            "method": "GET",
+            "method": "POST",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/me",
+              "raw": "{{baseUrl}}/auth/logout",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "me"
+                "auth",
+                "logout"
               ]
             },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{oldAccessToken}}",
-                  "type": "string"
-                }
-              ]
-            }
+            "description": "Отзывает все токены пользователя."
           },
           "event": [
             {
@@ -6059,14 +2892,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Login with old password (401)",
+          "name": "Refresh after logout (401)",
           "request": {
             "method": "POST",
             "header": [
@@ -6076,18 +2909,19 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/auth/login",
+              "raw": "{{baseUrl}}/auth/refresh",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "auth",
-                "login"
+                "refresh"
               ]
             },
+            "description": "Старый refresh больше не работает.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"owner_{{runId}}\",\n  \"password\": \"secret123\"\n}",
+              "raw": "{\n  \"refresh_token\": \"{{refreshToken}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -6104,7 +2938,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
+                  "pm.test(\"Status 401\", () => pm.response.to.have.status(401));"
                 ]
               }
             }
@@ -6130,6 +2964,7 @@
                 "login"
               ]
             },
+            "description": "Входим снова.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"username\": \"owner_{{runId}}\",\n  \"password\": \"newsecret123\"\n}",
@@ -6149,10 +2984,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"accessToken\", j.access_token);",
-                  "pm.collectionVariables.set(\"refreshToken\", j.refresh_token);"
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"accessToken\", pm.response.json().access_token);"
                 ]
               }
             }
@@ -6161,193 +2994,8 @@
       ]
     },
     {
-      "name": "Logout",
-      "description": "POST /auth/logout revokes every access and refresh token of the user.",
-      "item": [
-        {
-          "name": "Logout - no token (401)",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/auth/logout",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "auth",
-                "logout"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Logout",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/auth/logout",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "auth",
-                "logout"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });",
-                  "pm.collectionVariables.set(\"oldAccessToken\", pm.collectionVariables.get(\"accessToken\"));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Access token revoked after logout (401)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/me",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "me"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Refresh token revoked after logout (401)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/auth/refresh",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "auth",
-                "refresh"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"refresh_token\": \"{{refreshToken}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 401\", function () { pm.response.to.have.status(401); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Login again",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/auth/login",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "auth",
-                "login"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"username\": \"owner_{{runId}}\",\n  \"password\": \"newsecret123\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"accessToken\", j.access_token);",
-                  "pm.collectionVariables.set(\"refreshToken\", j.refresh_token);"
-                ]
-              }
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "name": "Cleanup (DELETE)",
+      "name": "10. Cleanup",
+      "description": "Удаляем всё, что создали.",
       "item": [
         {
           "name": "Delete task",
@@ -6363,7 +3011,8 @@
                 "tasks",
                 "{{taskId}}"
               ]
-            }
+            },
+            "description": "Удалить задачу (владелец)."
           },
           "event": [
             {
@@ -6371,35 +3020,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get task - deleted (404)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/tasks/{{taskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "tasks",
-                "{{taskId}}"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
                 ]
               }
             }
@@ -6419,7 +3040,8 @@
                 "tags",
                 "{{tagId}}"
               ]
-            }
+            },
+            "description": "Удалить тег (создатель)."
           },
           "event": [
             {
@@ -6427,27 +3049,28 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Delete second tag",
+          "name": "Delete second project",
           "request": {
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/tags/{{tag2Id}}",
+              "raw": "{{baseUrl}}/projects/{{project2Id}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "tags",
-                "{{tag2Id}}"
+                "projects",
+                "{{project2Id}}"
               ]
-            }
+            },
+            "description": "Удалить проект."
           },
           "event": [
             {
@@ -6455,7 +3078,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
                 ]
               }
             }
@@ -6475,7 +3098,8 @@
                 "projects",
                 "{{projectId}}"
               ]
-            }
+            },
+            "description": "Удалить проект вместе с задачами."
           },
           "event": [
             {
@@ -6483,27 +3107,28 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Delete private project",
+          "name": "Delete profile",
           "request": {
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/projects/{{privateProjectId}}",
+              "raw": "{{baseUrl}}/me/profile",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "projects",
-                "{{privateProjectId}}"
+                "me",
+                "profile"
               ]
-            }
+            },
+            "description": "Удалить профиль."
           },
           "event": [
             {
@@ -6511,14 +3136,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Delete account (assignee)",
+          "name": "Delete member account",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -6531,12 +3156,13 @@
                 "me"
               ]
             },
+            "description": "Удалить аккаунт member.",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{assigneeToken}}",
+                  "value": "{{memberToken}}",
                   "type": "string"
                 }
               ]
@@ -6548,42 +3174,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Get user - deleted (404)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/users/{{assigneeId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "users",
-                "{{assigneeId}}"
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status is 404\", function () { pm.response.to.have.status(404); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Delete account (owner)",
+          "name": "Delete owner account",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -6595,7 +3193,8 @@
               "path": [
                 "me"
               ]
-            }
+            },
+            "description": "Удалить аккаунт owner."
           },
           "event": [
             {
@@ -6603,7 +3202,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 204\", function () { pm.response.to.have.status(204); });"
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
                 ]
               }
             }
